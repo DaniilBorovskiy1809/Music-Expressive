@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bgGlow" cx="50%" cy="42%" r="65%">
+      <stop offset="0%" stop-color="#1A3A2E"/>
+      <stop offset="55%" stop-color="#10181B"/>
+      <stop offset="100%" stop-color="#0A0C0F"/>
+    </radialGradient>
+    <linearGradient id="accentGrad" x1="20%" y1="15%" x2="85%" y2="85%">
+      <stop offset="0%" stop-color="#64FFDA"/>
+      <stop offset="50%" stop-color="#31E08B"/>
+      <stop offset="100%" stop-color="#14B86A"/>
+    </linearGradient>
+    <linearGradient id="waveGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#64FFDA" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#31E08B" stop-opacity="0.2"/>
+    </linearGradient>
+    <linearGradient id="ringGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#31E08B" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#64FFDA" stop-opacity="0.06"/>
+    </linearGradient>
+    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="12" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Squircle container -->
+  <rect width="512" height="512" rx="116" fill="url(#bgGlow)"/>
+
+  <!-- Subtle acoustic rings -->
+  <circle cx="256" cy="256" r="196" fill="none" stroke="url(#ringGrad)" stroke-width="2.5"/>
+  <circle cx="256" cy="256" r="152" fill="none" stroke="url(#ringGrad)" stroke-width="1.5" stroke-dasharray="10 14"/>
+
+  <!-- Expressive soundwave arcs -->
+  <path d="M 118 214 A 144 144 0 0 0 118 298" fill="none" stroke="url(#waveGrad)" stroke-width="14" stroke-linecap="round"/>
+  <path d="M 394 214 A 144 144 0 0 1 394 298" fill="none" stroke="url(#waveGrad)" stroke-width="14" stroke-linecap="round"/>
+  <path d="M 152 230 A 108 108 0 0 0 152 282" fill="none" stroke="url(#waveGrad)" stroke-width="10" stroke-linecap="round" opacity="0.7"/>
+  <path d="M 360 230 A 108 108 0 0 1 360 282" fill="none" stroke="url(#waveGrad)" stroke-width="10" stroke-linecap="round" opacity="0.7"/>
+
+  <!-- Sculpted musical note -->
+  <g filter="url(#glow)">
+    <path fill="url(#accentGrad)" d="M 244 144 C 244 134 251 126 261 124 L 334 110 C 345 108 354 116 354 127 L 354 166 C 354 176 347 184 337 186 L 278 197 L 278 326 C 278 361 249 388 212 388 C 175 388 146 361 146 326 C 146 291 175 264 212 264 C 224 264 235 267 244 273 Z"/>
+    <!-- Inner specular highlight on note head -->
+    <ellipse cx="204" cy="316" rx="22" ry="14" transform="rotate(-22 204 316)" fill="#FFFFFF" opacity="0.22"/>
+  </g>
+</svg>

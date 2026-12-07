@@ -1,0 +1,249 @@
+package com.expressive.music.playback
+
+import android.content.ComponentName
+import android.content.Context
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.expressive.music.data.model.Track
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import java.util.concurrent.Executor
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+data class PlayerUiState(
+    val isConnected: Boolean = false,
+    val isPlaying: Boolean = false,
+    val current: Track? = null,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val hasPrevious: Boolean = false,
+    val hasNext: Boolean = false,
+    val shuffle: Boolean = false,
+    val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    val queue: List<Track> = emptyList(),
+    val queueIndex: Int = -1,
+    val error: String? = null,
+) {
+    val hasTrack: Boolean get() = current != null
+
+    fun isActive(track: Track): Boolean = current?.id == track.id
+}
+
+/**
+ * Тонкая обёртка над MediaController: единое состояние плеера для UI,
+ * очередь, режимы повтора/перемешивания.
+ */
+class PlayerController(context: Context) {
+
+    private val appContext = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val _state = MutableStateFlow(PlayerUiState())
+    val state: StateFlow<PlayerUiState> = _state.asStateFlow()
+
+    private var controller: MediaController? = null
+    private var positionJob: Job? = null
+    var onTrackChanged: ((Track) -> Unit)? = null
+
+    private val listener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            sync()
+        }
+
+        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            _state.update { it.copy(error = error.errorCodeName) }
+        }
+    }
+
+    suspend fun connect() {
+        if (controller != null) {
+            sync()
+            return
+        }
+        val token = SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
+        val mediaController = awaitController(appContext, token)
+        controller = mediaController
+        mediaController.addListener(listener)
+        _state.update { it.copy(isConnected = true, error = null) }
+        sync()
+        startPositionUpdates()
+    }
+
+    private fun startPositionUpdates() {
+        if (positionJob?.isActive == true) return
+        positionJob = scope.launch {
+            while (isActive) {
+                delay(500)
+                val c = controller ?: continue
+                _state.update {
+                    it.copy(
+                        positionMs = c.currentPosition.coerceAtLeast(0L),
+                        durationMs = c.duration.takeIf { d -> d > 0 } ?: it.durationMs,
+                    )
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ public API
+
+    fun playAll(tracks: List<Track>, startIndex: Int = 0, shuffle: Boolean = false) {
+        val c = controller ?: return
+        if (tracks.isEmpty()) return
+        val index = startIndex.coerceIn(0, tracks.lastIndex)
+        c.shuffleModeEnabled = shuffle
+        c.setMediaItems(tracks.map(TrackCodec::toMediaItem), index, 0L)
+        c.prepare()
+        c.play()
+        _state.update { it.copy(error = null) }
+    }
+
+    fun playTrack(track: Track, queue: List<Track> = listOf(track)) {
+        val index = queue.indexOfFirst { it.id == track.id }.takeIf { it >= 0 } ?: 0
+        playAll(if (queue.isEmpty()) listOf(track) else queue, index)
+    }
+
+    fun playFromQueue(index: Int) {
+        controller?.let {
+            it.seekTo(index, 0L)
+            it.prepare()
+            it.play()
+        }
+    }
+
+    fun addToQueue(track: Track) {
+        val c = controller ?: return
+        val item = TrackCodec.toMediaItem(track)
+        if (c.mediaItemCount == 0) {
+            playAll(listOf(track))
+        } else {
+            c.addMediaItem(c.mediaItemCount, item)
+            sync()
+        }
+    }
+
+    fun addAllToQueue(tracks: List<Track>) {
+        val c = controller ?: return
+        if (tracks.isEmpty()) return
+        if (c.mediaItemCount == 0) {
+            playAll(tracks)
+            return
+        }
+        c.addMediaItems(c.mediaItemCount, tracks.map(TrackCodec::toMediaItem))
+        sync()
+    }
+
+    fun togglePlayPause() {
+        val c = controller ?: return
+        if (c.isPlaying) c.pause() else c.play()
+    }
+
+    fun next() {
+        controller?.let {
+            it.seekToNextMediaItem()
+            if (!it.isPlaying) {
+                it.prepare()
+                it.play()
+            }
+        }
+    }
+
+    fun previous() {
+        controller?.let {
+            it.seekToPrevious()
+            if (!it.isPlaying) {
+                it.prepare()
+                it.play()
+            }
+        }
+    }
+
+    fun seekTo(positionMs: Long) {
+        controller?.seekTo(positionMs)
+        sync()
+    }
+
+    fun setShuffle(enabled: Boolean) {
+        controller?.shuffleModeEnabled = enabled
+        sync()
+    }
+
+    fun cycleRepeat() {
+        val c = controller ?: return
+        c.repeatMode = when (c.repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+        sync()
+    }
+
+    fun stop() {
+        controller?.stop()
+        sync()
+    }
+
+    // ------------------------------------------------------------- internals
+
+    private fun sync() {
+        val c = controller ?: return
+        val items = c.mediaItems
+        val queue = items.mapNotNull { TrackCodec.fromMediaItem(it) }
+        val index = c.currentMediaItemIndex
+        val current = items.getOrNull(index)?.let { TrackCodec.fromMediaItem(it) }
+
+        _state.update {
+            it.copy(
+                isPlaying = c.isPlaying,
+                current = current,
+                positionMs = c.currentPosition.coerceAtLeast(0L),
+                durationMs = c.duration.takeIf { d -> d > 0 } ?: it.durationMs,
+                hasPrevious = c.hasPreviousMediaItem(),
+                hasNext = c.hasNextMediaItem(),
+                shuffle = c.shuffleModeEnabled,
+                repeatMode = c.repeatMode,
+                queue = queue,
+                queueIndex = if (index in queue.indices) index else -1,
+                isConnected = true,
+            )
+        }
+
+        current?.let { track ->
+            if (track.id != lastNotifiedTrackId) {
+                lastNotifiedTrackId = track.id
+                onTrackChanged?.invoke(track)
+            }
+        }
+    }
+
+    private var lastNotifiedTrackId: String? = null
+
+    private suspend fun awaitController(context: Context, token: SessionToken): MediaController =
+        suspendCancellableCoroutine { continuation ->
+            val future = MediaController.Builder(context, token).buildAsync()
+            val executor = Executor { runnable -> runnable.run() }
+            future.addListener(
+                {
+                    try {
+                        continuation.resume(future.get())
+                    } catch (e: Exception) {
+                        continuation.resumeWithException(e)
+                    }
+                },
+                executor,
+            )
+            continuation.invokeOnCancellation { MediaController.releaseFuture(future) }
+        }
+}

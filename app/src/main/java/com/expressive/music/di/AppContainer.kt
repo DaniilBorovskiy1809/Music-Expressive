@@ -1,0 +1,62 @@
+package com.expressive.music.di
+
+import android.content.Context
+import com.expressive.music.data.db.MusicDatabase
+import com.expressive.music.data.lyrics.LyricsRepository
+import com.expressive.music.data.repo.CoverStore
+import com.expressive.music.data.repo.DownloadRepository
+import com.expressive.music.data.repo.LibraryRepository
+import com.expressive.music.data.repo.PreferencesRepository
+import com.expressive.music.data.repo.SearchHistoryRepository
+import com.expressive.music.data.source.ArchiveSource
+import com.expressive.music.data.source.FeedSource
+import com.expressive.music.data.source.ITunesSource
+import com.expressive.music.data.source.LocalSource
+import com.expressive.music.data.source.MusicSource
+import com.expressive.music.data.source.RadioSource
+import com.expressive.music.data.source.SourceRegistry
+import com.expressive.music.data.source.WebPageSource
+import com.expressive.music.playback.PlayerController
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/**
+ * Ручная DI-контейнер: один экземпляр на процесс, без лишних зависимостей.
+ */
+class AppContainer(context: Context) {
+
+    private val appContext: Context = context.applicationContext
+
+    val database: MusicDatabase = MusicDatabase.get(appContext)
+
+    val localSource: LocalSource = LocalSource(appContext)
+
+    val radioSource: RadioSource = RadioSource()
+
+    val sources: List<MusicSource> = listOf(
+        localSource,
+        WebPageSource(),
+        ArchiveSource(),
+        radioSource,
+        FeedSource(),
+        ITunesSource(),
+    )
+
+    val registry: SourceRegistry = SourceRegistry(sources)
+
+    val covers: CoverStore = CoverStore(appContext, database.covers())
+
+    val library: LibraryRepository = LibraryRepository(database, localSource, covers)
+
+    val lyrics: LyricsRepository = LyricsRepository(appContext, database.lyrics())
+
+    val downloads: DownloadRepository = DownloadRepository(appContext, database)
+
+    val history: SearchHistoryRepository = SearchHistoryRepository(database.history())
+
+    val preferences: PreferencesRepository = PreferencesRepository(appContext)
+
+    val player: PlayerController = PlayerController(appContext)
+
+    /** Внешний переход по ссылке (Intent VIEW) — открывается в поиске. */
+    val pendingExternalUrl = MutableStateFlow<String?>(null)
+}

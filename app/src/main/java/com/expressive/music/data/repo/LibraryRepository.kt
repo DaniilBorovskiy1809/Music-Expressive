@@ -1,0 +1,159 @@
+package com.expressive.music.data.repo
+
+import com.expressive.music.data.db.FavoriteEntity
+import com.expressive.music.data.db.MusicDatabase
+import com.expressive.music.data.db.PlaylistTrackCrossRef
+import com.expressive.music.data.db.PlaylistEntity
+import com.expressive.music.data.model.Album
+import com.expressive.music.data.model.Artist
+import com.expressive.music.data.model.Playlist
+import com.expressive.music.data.model.Track
+import com.expressive.music.data.repo.Mappers.toDomain
+import com.expressive.music.data.repo.Mappers.toEntity
+import com.expressive.music.data.source.LocalSource
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+
+/**
+ * Медиатека: локальные файлы (MediaStore) + треки, сохранённые из интернета,
+ * плейлисты, избранное, альбомы и артисты.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class LibraryRepository(
+    private val db: MusicDatabase,
+    private val local: LocalSource,
+    private val covers: CoverStore,
+) {
+
+    /** Всё, что слушаем: файлы устройства + сохранённые из источников. */
+    suspend fun allTracks(): List<Track> {
+        val localTracks = local.all()
+        val localIds = localTracks.map { it.id }.toSet()
+        val saved = db.savedTracks().getAll()
+            .filterNot { it.id in localIds }
+            .map { it.toDomain() }
+        return enrich(localTracks + saved)
+    }
+
+    suspend fun recent(limit: Int = 20): List<Track> = enrich(local.recent(limit))
+
+    suspend fun albums(): List<Album> = local.albumsOf(local.all())
+
+    suspend fun artists(): List<Artist> = local.artistsOf(local.all())
+
+    suspend fun tracksOfAlbum(albumKey: String): List<Track> {
+        val albumId = albumKey.substringAfter("local:", "").toLongOrNull() ?: return emptyList()
+        return enrich(local.tracksOfAlbum(albumId))
+    }
+
+    suspend fun searchLocal(query: String, limit: Int = 200): List<Track> = enrich(local.search(query, limit))
+
+    // ------------------------------------------------------------ плейлисты
+
+    fun playlists(): Flow<List<Playlist>> = db.playlists().observeAll().flatMapLatest { items ->
+        flow {
+            emit(
+                items.map { entity ->
+                    entity.toDomain(
+                        trackCount = db.playlists().count(entity.id),
+                        artworkUri = db.playlists().coverOf(entity.id),
+                    )
+                }
+            )
+        }
+    }
+
+    suspend fun createPlaylist(name: String): Long =
+        db.playlists().create(PlaylistEntity(name = name.trim().ifBlank { "Новый плейлист" }))
+
+    suspend fun renamePlaylist(id: Long, name: String) {
+        val current = db.playlists().byId(id) ?: return
+        db.playlists().create(current.copy(name = name.trim().ifBlank { current.name }))
+    }
+
+    suspend fun deletePlaylist(id: Long) = db.playlists().delete(id)
+
+    suspend fun addToPlaylist(playlistId: Long, track: Track) {
+        db.savedTracks().upsert(track.toEntity())
+        val position = db.playlists().lastPosition(playlistId) ?: -1
+        db.playlists().addTracks(listOf(PlaylistTrackCrossRef(playlistId, track.id, position + 1)))
+    }
+
+    suspend fun addAllToPlaylist(playlistId: Long, tracks: List<Track>) {
+        db.savedTracks().upsertAll(tracks.map { it.toEntity() })
+        var position = db.playlists().lastPosition(playlistId) ?: -1
+        val refs = tracks.map { track ->
+            PlaylistTrackCrossRef(playlistId, track.id, ++position)
+        }
+        db.playlists().addTracks(refs)
+    }
+
+    fun playlistTracks(playlistId: Long): Flow<List<Track>> =
+        db.playlists().observeTracks(playlistId).map { list -> list.map { it.toDomain() } }
+
+    suspend fun playlistTracksOnce(playlistId: Long): List<Track> =
+        db.playlists().tracks(playlistId).map { it.toDomain() }
+
+    suspend fun clearPlaylist(playlistId: Long) = db.playlists().clearPlaylist(playlistId)
+
+    suspend fun removeTrackFromPlaylist(playlistId: Long, trackId: String) =
+        db.playlists().removeTrack(playlistId, trackId)
+
+    suspend fun playlistOnce(id: Long): Playlist? {
+        val entity = db.playlists().byId(id) ?: return null
+        return entity.toDomain(
+            trackCount = db.playlists().count(id),
+            artworkUri = db.playlists().coverOf(id),
+        )
+    }
+
+    // ------------------------------------------------------------ избранное
+
+    fun favoriteIds(): Flow<Set<String>> = db.favorites().observeIds().map { it.toSet() }
+
+    fun favorites(): Flow<List<Track>> =
+        combine(db.favorites().observeIds(), db.savedTracks().observeAll()) { ids, saved ->
+            saved.filter { it.id in ids }.map { it.toDomain() }
+        }
+
+    suspend fun isFavorite(trackId: String): Boolean = db.favorites().isFavorite(trackId)
+
+    /** true, если после вызова трек остался в избранном. */
+    suspend fun toggleFavorite(track: Track): Boolean {
+        return if (db.favorites().isFavorite(track.id)) {
+            db.favorites().remove(track.id)
+            false
+        } else {
+            db.savedTracks().upsert(track.toEntity())
+            db.favorites().add(FavoriteEntity(trackId = track.id))
+            true
+        }
+    }
+
+    suspend fun savedTracks(): List<Track> = db.savedTracks().getAll().map { it.toDomain() }
+
+    suspend fun savedTrack(trackId: String): Track? = db.savedTracks().byId(trackId)?.toDomain()
+
+    // ------------------------------------------------------------- загрузки
+
+    suspend fun downloadedTrackIds(): Set<String> = db.downloads().completedIds().toSet()
+
+    /** Подмешивает локальные копии обложек, чтобы всё работало офлайн. */
+    suspend fun enrich(tracks: List<Track>): List<Track> {
+        if (tracks.isEmpty()) return tracks
+        val cache = covers.all()
+        if (cache.isEmpty()) return tracks
+        return tracks.map { track ->
+            val localCover = cache[track.lyricsKey]
+            if (localCover != null && track.artworkUri != localCover) {
+                track.copy(artworkUri = localCover)
+            } else {
+                track
+            }
+        }
+    }
+}

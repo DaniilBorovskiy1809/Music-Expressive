@@ -1,0 +1,197 @@
+package com.expressive.music.data.source
+
+import android.Manifest
+import android.content.ContentUris
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import androidx.core.content.ContextCompat
+import com.expressive.music.data.model.Album
+import com.expressive.music.data.model.Artist
+import com.expressive.music.data.model.Track
+import com.expressive.music.data.model.TrackKeys
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * Источник «Устройство»: всё аудио из MediaStore, включая файлы,
+ * скачанные самим приложением (Music/Expressive).
+ */
+class LocalSource(private val context: Context) : MusicSource {
+
+    override val id: String = "local"
+    override val title: String = "Устройство"
+
+    override val isAvailable: Boolean
+        get() = hasPermission()
+
+    private fun hasPermission(): Boolean {
+        val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
+        else Manifest.permission.READ_EXTERNAL_STORAGE
+        return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private val projection = arrayOf(
+        MediaStore.Audio.Media._ID,
+        MediaStore.Audio.Media.TITLE,
+        MediaStore.Audio.Media.ARTIST,
+        MediaStore.Audio.Media.ALBUM,
+        MediaStore.Audio.Media.ALBUM_ID,
+        MediaStore.Audio.Media.DURATION,
+        MediaStore.Audio.Media.TRACK,
+        MediaStore.Audio.Media.YEAR,
+        MediaStore.Audio.Media.DATE_ADDED,
+        MediaStore.Audio.Media.SIZE,
+        MediaStore.Audio.Media.MIME_TYPE,
+        MediaStore.Audio.Media.DATA,
+    )
+
+    private val selection = "${MediaStore.Audio.Media.MIME_TYPE} LIKE ?"
+    private val selectionArgs = arrayOf("audio/%")
+    private val sortOrder = "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
+
+    override suspend fun search(query: String, limit: Int): List<Track> = withContext(Dispatchers.IO) {
+        if (!hasPermission()) return@withContext emptyList()
+        val like = "%${query.trim()}%"
+        load(
+            selection = "$selection AND (${MediaStore.Audio.Media.TITLE} LIKE ? OR " +
+                "${MediaStore.Audio.Media.ARTIST} LIKE ? OR ${MediaStore.Audio.Media.ALBUM} LIKE ?)",
+            selectionArgs = selectionArgs + arrayOf(like, like, like),
+            limit = limit,
+        )
+    }
+
+    override suspend fun resolveUrl(url: String): List<Track> = emptyList()
+
+    suspend fun recent(limit: Int = 20): List<Track> = withContext(Dispatchers.IO) {
+        if (!hasPermission()) return@withContext emptyList()
+        load(orderBy = "${MediaStore.Audio.Media.DATE_ADDED} DESC", limit = limit)
+    }
+
+    suspend fun all(limit: Int = 5000): List<Track> = withContext(Dispatchers.IO) {
+        if (!hasPermission()) return@withContext emptyList()
+        load(limit = limit)
+    }
+
+    suspend fun byIds(ids: List<Long>): List<Track> = withContext(Dispatchers.IO) {
+        if (!hasPermission() || ids.isEmpty()) return@withContext emptyList()
+        load(
+            selection = "${MediaStore.Audio.Media._ID} IN (${ids.joinToString(",")})",
+            selectionArgs = null,
+            limit = ids.size,
+        )
+    }
+
+    suspend fun tracksOfAlbum(albumId: Long): List<Track> = withContext(Dispatchers.IO) {
+        if (!hasPermission()) return@withContext emptyList()
+        load(
+            selection = "$selection AND ${MediaStore.Audio.Media.ALBUM_ID} = ?",
+            selectionArgs = selectionArgs + albumId.toString(),
+            limit = 2000,
+            orderBy = "${MediaStore.Audio.Media.TRACK} ASC, ${MediaStore.Audio.Media.TITLE} ASC",
+        )
+    }
+
+    /** Альбомы и артисты считаются по трекам — так корректно на всех версиях Android. */
+    suspend fun library(limit: Int = 5000): List<Track> = all(limit)
+
+    fun albumsOf(tracks: List<Track>): List<Album> =
+        tracks.filter { it.albumKey != null && !it.album.isNullOrBlank() }
+            .groupBy { it.albumKey!! }
+            .map { (key, items) ->
+                val first = items.first()
+                Album(
+                    key = key,
+                    title = first.album.orEmpty(),
+                    artist = items.map { it.artist }.firstOrNull { !it.isNullOrBlank() } ?: "—",
+                    artworkUri = items.firstNotNullOfOrNull { it.artworkUri },
+                    trackCount = items.size,
+                    year = items.firstNotNullOfOrNull { it.year?.toIntOrNull() },
+                    sourceId = id,
+                )
+            }
+            .sortedBy { it.title.lowercase() }
+
+    fun artistsOf(tracks: List<Track>): List<Artist> =
+        tracks.filter { !it.artist.isNullOrBlank() && it.artist != "<unknown>" }
+            .groupBy { TrackKeys.normalize(it.artist) }
+            .map { (_, items) ->
+                Artist(
+                    name = items.first().artist,
+                    trackCount = items.size,
+                    artworkUri = items.firstNotNullOfOrNull { it.artworkUri },
+                )
+            }
+            .sortedBy { it.name.lowercase() }
+
+    // ------------------------------------------------------------------ query
+
+    private fun load(
+        selection: String? = null,
+        selectionArgs: Array<String>? = null,
+        limit: Int = Int.MAX_VALUE,
+        orderBy: String? = sortOrder,
+    ): List<Track> {
+        val result = ArrayList<Track>()
+        val uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        context.contentResolver.query(
+            uri,
+            projection,
+            selection,
+            selectionArgs,
+            orderBy,
+        )?.use { cursor ->
+            val idIdx = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+            val titleIdx = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+            val artistIdx = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+            val albumIdx = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+            val albumIdIdx = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
+            val durationIdx = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+            val trackIdx = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TRACK)
+            val yearIdx = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.YEAR)
+            val mimeIdx = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
+            val pathIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+
+            while (cursor.moveToNext() && result.size < limit) {
+                val mediaId = cursor.getLong(idIdx)
+                val title = cursor.getString(titleIdx) ?: continue
+                val artistRaw = cursor.getString(artistIdx)
+                val artist = artistRaw?.takeIf { it != "<unknown>" && it.isNotBlank() } ?: ""
+                val album = cursor.getString(albumIdx)?.takeIf { it.isNotBlank() && it != "<unknown>" }
+                val albumId = cursor.getLong(albumIdIdx)
+                val duration = if (cursor.isNull(durationIdx)) null else cursor.getLong(durationIdx)
+                val trackNo = if (cursor.isNull(trackIdx)) null else cursor.getInt(trackIdx) % 1000
+                val year = if (cursor.isNull(yearIdx)) null else cursor.getString(yearIdx)
+                val path = pathIdx.takeIf { it >= 0 }?.let { cursor.getString(it) }
+                val mime = mimeIdx.takeIf { it >= 0 }?.let { cursor.getString(it) }
+
+                val artwork = if (albumId > 0) {
+                    ContentUris.withAppendedId(
+                        Uri.parse("content://media/external/audio/albumart"),
+                        albumId,
+                    ).toString()
+                } else null
+
+                result += Track(
+                    id = "local:$mediaId",
+                    title = title,
+                    artist = artist,
+                    album = album,
+                    albumKey = albumId.takeIf { it > 0 }?.let { Album.localKey(it) },
+                    durationMs = duration,
+                    artworkUri = artwork,
+                    playbackUri = ContentUris.withAppendedId(uri, mediaId).toString(),
+                    sourceId = id,
+                    sourceName = title,
+                    trackNumber = trackNo,
+                    isLive = false,
+                    year = year,
+                    isLocal = true,
+                )
+            }
+        }
+        return result
+    }
+}

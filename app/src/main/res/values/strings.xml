@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Expressive Music</string>
+
+    <!-- Навигация -->
+    <string name="nav_home">Главная</string>
+    <string name="nav_search">Поиск</string>
+    <string name="nav_library">Медиатека</string>
+
+    <!-- Главная -->
+    <string name="home_greeting">Добрый день</string>
+    <string name="home_continue">Продолжить слушать</string>
+    <string name="home_favorites">Любимые треки</string>
+    <string name="home_albums">Альбомы</string>
+    <string name="home_radio">Радио в эфире</string>
+    <string name="home_recent">Недавнее</string>
+    <string name="home_download_app">Скачать приложение</string>
+
+    <!-- Поиск -->
+    <string name="search_hint">Треки, артисты, альбомы или ссылка</string>
+    <string name="search_history">История запросов</string>
+    <string name="search_sources">Источники</string>
+    <string name="search_all">Все</string>
+    <string name="search_open_link">Открыть по ссылке</string>
+    <string name="search_link_hint">Вставьте ссылку на страницу, плейлист или поток</string>
+    <string name="search_empty">Ничего не найдено. Попробуйте другой запрос или вставьте ссылку.</string>
+    <string name="search_loading">Ищем в источниках…</string>
+    <string name="search_error">Ошибка источника</string>
+
+    <!-- Медиатека -->
+    <string name="library_tracks">Треки</string>
+    <string name="library_albums">Альбомы</string>
+    <string name="library_artists">Артисты</string>
+    <string name="library_playlists">Плейлисты</string>
+    <string name="library_downloads">Загрузки</string>
+    <string name="library_new_playlist">Новый плейлист</string>
+    <string name="library_playlist_name">Название плейлиста</string>
+    <string name="library_empty">Здесь пока пусто</string>
+    <string name="library_grant_permission">Дать доступ к музыке</string>
+    <string name="library_grant_permission_hint">Чтобы видеть треки с устройства, разрешите доступ к аудио.</string>
+
+    <!-- Плеер -->
+    <string name="player_now_playing">Сейчас играет</string>
+    <string name="player_queue">Очередь</string>
+    <string name="player_lyrics">Текст песни</string>
+    <string name="player_no_lyrics">Текст не найден</string>
+    <string name="player_no_lyrics_hint">Он появится здесь, как только будет найден</string>
+    <string name="player_lyrics_not_synced">Без таймкодов</string>
+    <string name="player_save_lyrics">Сохранить текст локально</string>
+    <string name="player_lyrics_saved">Текст сохранён локально</string>
+    <string name="player_lyrics_loading">Ищем текст…</string>
+
+    <!-- Действия -->
+    <string name="action_play">Воспроизвести</string>
+    <string name="action_pause">Пауза</string>
+    <string name="action_shuffle">Перемешать</string>
+    <string name="action_repeat">Повтор</string>
+    <string name="action_next">Следующий</string>
+    <string name="action_previous">Предыдущий</string>
+    <string name="action_add_to_queue">Добавить в очередь</string>
+    <string name="action_add_to_playlist">В плейлист</string>
+    <string name="action_download">Скачать</string>
+    <string name="action_downloaded">Скачано</string>
+    <string name="action_favorite">В избранное</string>
+    <string name="action_remove_favorite">Убрать из избранного</string>
+    <string name="action_delete">Удалить</string>
+    <string name="action_cancel">Отмена</string>
+    <string name="action_save">Сохранить</string>
+    <string name="action_play_all">Слушать всё</string>
+
+    <!-- Разное -->
+    <string name="unknown_artist">Неизвестный исполнитель</string>
+    <string name="unknown_album">Без альбома</string>
+    <string name="nothing_playing">Ничего не играет</string>
+    <string name="offline">Нет сети</string>
+    <string name="source_local">Устройство</string>
+    <string name="source_web">Веб-парсер</string>
+    <string name="source_archive">Архив</string>
+    <string name="source_radio">Радио</string>
+    <string name="source_feed">Подкасты / RSS</string>
+    <string name="source_itunes">iTunes</string>
+</resources>
