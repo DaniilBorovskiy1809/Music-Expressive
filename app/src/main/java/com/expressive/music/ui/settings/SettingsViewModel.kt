@@ -9,6 +9,7 @@ import com.expressive.music.data.db.DownloadEntity
 import com.expressive.music.data.repo.ListeningStats
 import com.expressive.music.data.update.AppUpdater
 import com.expressive.music.data.update.UpdateInfo
+import com.expressive.music.playback.EqPreset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,6 +22,9 @@ import java.io.File
 data class SettingsUiState(
     val offlineMode: Boolean = false,
     val showLocalDeviceMusic: Boolean = false,
+    val eqPreset: EqPreset = EqPreset.FLAT,
+    val bassBoostPercent: Int = 0,
+    val dislikedCount: Int = 0,
     val stats: ListeningStats = ListeningStats(),
     val favoritesCount: Int = 0,
     val downloadsCount: Int = 0,
@@ -72,6 +76,21 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 _state.value = _state.value.copy(playlistsCount = list.size)
             }
         }
+        viewModelScope.launch {
+            container.preferences.eqPreset.collect { preset ->
+                _state.value = _state.value.copy(eqPreset = preset)
+            }
+        }
+        viewModelScope.launch {
+            container.preferences.bassBoostPercent.collect { bass ->
+                _state.value = _state.value.copy(bassBoostPercent = bass)
+            }
+        }
+        viewModelScope.launch {
+            container.preferences.dislikedIds.collect { ids ->
+                _state.value = _state.value.copy(dislikedCount = ids.size)
+            }
+        }
         refreshCacheSize()
     }
 
@@ -81,6 +100,21 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setShowLocalDeviceMusic(enabled: Boolean) {
         viewModelScope.launch { container.preferences.setShowLocalDeviceMusic(enabled) }
+    }
+
+    fun setEqPreset(preset: EqPreset) {
+        viewModelScope.launch { container.preferences.setEqPreset(preset) }
+    }
+
+    fun setBassBoostPercent(percent: Int) {
+        viewModelScope.launch { container.preferences.setBassBoostPercent(percent) }
+    }
+
+    fun clearDislikes() {
+        viewModelScope.launch {
+            container.preferences.clearDislikes()
+            _state.value = _state.value.copy(statusMessage = "Список дизлайков очищен")
+        }
     }
 
     fun resetStats() {

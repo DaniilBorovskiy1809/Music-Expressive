@@ -79,6 +79,72 @@ object NewPipeBridge {
         }.getOrDefault(emptyList())
     }
 
+    data class VideoClipStream(
+        val videoId: String,
+        val streamUrl: String,
+        val title: String,
+    )
+
+    /**
+     * Находит официальный клип на YouTube через NewPipe и извлекает прямой прогрессивный
+     * видеопоток (MP4 со звуком) для нативного воспроизведения в ExoPlayer без ошибок WebView.
+     */
+    suspend fun resolveVideoClip(
+        artist: String,
+        title: String,
+        fallbackVideoId: String? = null,
+    ): VideoClipStream? = withContext(Dispatchers.IO) {
+        ensureInitialized()
+        val queries = buildList {
+            val clean = "$artist $title".trim()
+            if (clean.isNotBlank()) {
+                add("$clean official music video")
+                add(clean)
+            }
+        }
+
+        val candidateIds = LinkedHashSet<String>()
+        for (q in queries) {
+            runCatching {
+                val handler = ServiceList.YouTube.searchQHFactory.fromQuery(q, listOf("videos"), "")
+                val info = SearchInfo.getInfo(ServiceList.YouTube, handler)
+                info.relatedItems
+                    .filterIsInstance<StreamInfoItem>()
+                    .take(3)
+                    .mapNotNull { item -> item.url?.let(::extractVideoId) }
+                    .forEach { candidateIds.add(it) }
+            }
+            if (candidateIds.isNotEmpty()) break
+        }
+        if (!fallbackVideoId.isNullOrBlank()) {
+            candidateIds.add(fallbackVideoId)
+        }
+
+        for (vid in candidateIds) {
+            val resolved = runCatching {
+                val info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$vid")
+                val best = info.videoStreams
+                    .filter { !it.content.isNullOrBlank() }
+                    .sortedWith(
+                        compareByDescending<org.schabi.newpipe.extractor.stream.VideoStream> {
+                            it.format?.suffix.equals("mp4", ignoreCase = true)
+                        }.thenByDescending {
+                            if (it.height in 1..720) it.height else 0
+                        }.thenByDescending { it.height },
+                    )
+                    .firstOrNull()
+                val streamUrl = best?.content ?: return@runCatching null
+                VideoClipStream(
+                    videoId = vid,
+                    streamUrl = streamUrl,
+                    title = info.name ?: title,
+                )
+            }.getOrNull()
+            if (resolved != null) return@withContext resolved
+        }
+        null
+    }
+
     suspend fun resolveTrack(track: Track): Track {
         if (!isLazyUri(track.playbackUri)) return track
         val resolved = resolvePlayableUrl(track.playbackUri) ?: return track

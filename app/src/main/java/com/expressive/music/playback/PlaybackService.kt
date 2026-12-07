@@ -33,6 +33,10 @@ class PlaybackService : MediaSessionService() {
             .build()
 
         exoPlayer.addListener(object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                AudioEffectsManager.attach(audioSessionId)
+            }
+
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 // не роняем очередь: переходим к следующему треку, если есть
                 if (exoPlayer.hasNextMediaItem()) {
@@ -41,6 +45,8 @@ class PlaybackService : MediaSessionService() {
                 }
             }
         })
+
+        AudioEffectsManager.attach(exoPlayer.audioSessionId)
 
         player = exoPlayer
         mediaSession = MediaSession.Builder(this, exoPlayer)
@@ -67,6 +73,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        AudioEffectsManager.release()
         mediaSession?.run {
             player.release()
             release()

@@ -214,7 +214,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val tracks = runCatching {
                 withContext(Dispatchers.IO) {
                     val current = _state.value
-                    val allLibrary = container.library.allTracks()
+                    val disliked = container.preferences.dislikedIdsOnce()
+                    val allLibrary = container.library.allTracks().filterNot { it.id in disliked }
                     val offlinePool = allLibrary.filter { it.isLocal }.distinctBy { it.lyricsKey }.shuffled()
 
                     if (current.offlineMode) {
@@ -260,7 +261,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                             )
                         }
                         jobs.flatMap { it.await() }
-                    }.distinctBy { it.lyricsKey }.shuffled()
+                    }.filterNot { it.id in disliked }.distinctBy { it.lyricsKey }.shuffled()
 
                     val familiarPool = buildList {
                         addAll(current.favorites.shuffled())
@@ -301,6 +302,35 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 error = if (tracks.isEmpty()) "Не удалось собрать волну — проверьте сеть или добавьте треки" else null,
             )
 
+            if (tracks.isNotEmpty()) {
+                container.player.playAll(tracks, 0, shuffle = false)
+            }
+        }
+    }
+
+    /** «Чарт дня» (Яндекс Музыка / Spotify Top 50). */
+    fun startTopChart() {
+        viewModelScope.launch {
+            _state.value = _state.value.copy(waveLoading = true, error = null)
+            val tracks = runCatching {
+                withContext(Dispatchers.IO) {
+                    val disliked = container.preferences.dislikedIdsOnce()
+                    val tidal = container.sources.firstOrNull { it.id == "tidal" }
+                    val found = coroutineScope {
+                        val a = async { runCatching { container.ytMusicSource.search("top hits 2026 chart", limit = 15) }.getOrDefault(emptyList()) }
+                        val b = async { runCatching { tidal?.search("top hits chart", limit = 15).orEmpty() }.getOrDefault(emptyList()) }
+                        a.await() + b.await()
+                    }
+                    interleaveByArtist(
+                        found.filterNot { it.id in disliked }.distinctBy { it.lyricsKey }.shuffled()
+                    ).take(30)
+                }
+            }.getOrDefault(emptyList())
+
+            _state.value = _state.value.copy(
+                waveLoading = false,
+                error = if (tracks.isEmpty()) "Не удалось загрузить чарт" else null,
+            )
             if (tracks.isNotEmpty()) {
                 container.player.playAll(tracks, 0, shuffle = false)
             }

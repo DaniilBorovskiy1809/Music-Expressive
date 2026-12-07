@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -30,12 +32,14 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.ThumbDownOffAlt
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -54,6 +58,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.expressive.music.data.repo.TrackStat
+import com.expressive.music.playback.EqPreset
+import com.expressive.music.ui.components.Chip
 import com.expressive.music.ui.components.ConfirmDialog
 import com.expressive.music.ui.components.ConnectedButtonGroup
 import com.expressive.music.ui.components.ConnectedGroupItem
@@ -195,6 +201,66 @@ fun SettingsScreen(
                 }
             }
 
+            // Section 1.5: Sound & Equalizer (Spotify / Yandex Music signature)
+            item {
+                SectionTitle("Звук и эквалайзер")
+                Spacer(modifier = Modifier.height(8.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(ExpressiveCorners.ExtraLarge))
+                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                        .padding(vertical = 16.dp),
+                ) {
+                    Text(
+                        text = "Пресет эквалайзера",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(EqPreset.entries) { preset ->
+                            Chip(
+                                label = preset.label,
+                                selected = state.eqPreset == preset,
+                                onClick = { viewModel.setEqPreset(preset) },
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Усиление баса (Bass Boost)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "${state.bassBoostPercent}%",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    Slider(
+                        value = state.bassBoostPercent.toFloat(),
+                        onValueChange = { viewModel.setBassBoostPercent(it.toInt()) },
+                        valueRange = 0f..100f,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp),
+                    )
+                }
+            }
+
             // Section 2: Storage & Data
             item {
                 SectionTitle("Память и данные")
@@ -211,6 +277,14 @@ fun SettingsScreen(
                         subtitle = "Обложки, тексты и временные файлы",
                         badgeText = formatBytes(state.cacheSizeBytes),
                         onClick = viewModel::clearCache,
+                    )
+                    DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
+                    ActionSettingRow(
+                        icon = Icons.Default.ThumbDownOffAlt,
+                        title = "Очистить дизлайки",
+                        subtitle = "Вернуть скрытые треки обратно в «Мою волну»",
+                        badgeText = if (state.dislikedCount > 0) "${state.dislikedCount}" else "Пусто",
+                        onClick = viewModel::clearDislikes,
                     )
                     DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
                     ActionSettingRow(

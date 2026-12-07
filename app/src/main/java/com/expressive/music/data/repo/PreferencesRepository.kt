@@ -8,9 +8,12 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.expressive.music.data.model.Track
 import com.expressive.music.data.net.Http
+import com.expressive.music.playback.AudioEffectsManager
+import com.expressive.music.playback.EqPreset
 import com.expressive.music.playback.TrackCodec
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -45,6 +48,9 @@ class PreferencesRepository(private val context: Context) {
     private val keyTotalListenMs = longPreferencesKey("stats_total_listen_ms")
     private val keyArtistCounts = stringPreferencesKey("stats_artist_counts")
     private val keyTrackCounts = stringPreferencesKey("stats_track_counts")
+    private val keyDislikedIds = stringSetPreferencesKey("disliked_track_ids")
+    private val keyEqPreset = stringPreferencesKey("eq_preset")
+    private val keyBassBoost = intPreferencesKey("bass_boost_percent")
 
     private val countMapSerializer = MapSerializer(String.serializer(), Int.serializer())
 
@@ -63,6 +69,23 @@ class PreferencesRepository(private val context: Context) {
         .map { prefs ->
             val value = prefs[keyShowLocalDeviceMusic] ?: false
             showLocalDeviceMusicCached = value
+            value
+        }
+
+    val dislikedIds: Flow<Set<String>> = context.settingsStore.data
+        .map { prefs -> prefs[keyDislikedIds] ?: emptySet() }
+
+    val eqPreset: Flow<EqPreset> = context.settingsStore.data
+        .map { prefs ->
+            val preset = EqPreset.fromId(prefs[keyEqPreset])
+            AudioEffectsManager.setPreset(preset)
+            preset
+        }
+
+    val bassBoostPercent: Flow<Int> = context.settingsStore.data
+        .map { prefs ->
+            val value = (prefs[keyBassBoost] ?: 0).coerceIn(0, 100)
+            AudioEffectsManager.setBassBoostPercent(value)
             value
         }
 
@@ -151,6 +174,38 @@ class PreferencesRepository(private val context: Context) {
                     prefs[keyTrackCounts] = Http.json.encodeToString(countMapSerializer, trackMap)
                 }
             }
+        }
+    }
+
+    suspend fun dislikedIdsOnce(): Set<String> = dislikedIds.first()
+
+    suspend fun addDislike(trackId: String) {
+        runCatching {
+            context.settingsStore.edit { prefs ->
+                val current = prefs[keyDislikedIds] ?: emptySet()
+                prefs[keyDislikedIds] = current + trackId
+            }
+        }
+    }
+
+    suspend fun clearDislikes() {
+        runCatching {
+            context.settingsStore.edit { prefs -> prefs.remove(keyDislikedIds) }
+        }
+    }
+
+    suspend fun setEqPreset(preset: EqPreset) {
+        AudioEffectsManager.setPreset(preset)
+        runCatching {
+            context.settingsStore.edit { prefs -> prefs[keyEqPreset] = preset.id }
+        }
+    }
+
+    suspend fun setBassBoostPercent(percent: Int) {
+        val clamped = percent.coerceIn(0, 100)
+        AudioEffectsManager.setBassBoostPercent(clamped)
+        runCatching {
+            context.settingsStore.edit { prefs -> prefs[keyBassBoost] = clamped }
         }
     }
 

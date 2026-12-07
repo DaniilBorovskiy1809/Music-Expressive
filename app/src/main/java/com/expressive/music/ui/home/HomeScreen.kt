@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
@@ -225,6 +226,7 @@ fun HomeScreen(
                     else onRoute("library:0")
                 },
                 onDiscovery = { viewModel.startMyWave(WaveMood.DISCOVERY) },
+                onTopChart = { viewModel.startTopChart() },
                 onNightWave = { viewModel.startMyWave(WaveMood.NIGHT) },
             )
         }
@@ -577,6 +579,7 @@ private fun ForYouRow(
     onDailyMix: () -> Unit,
     onFavoritesShuffle: () -> Unit,
     onDiscovery: () -> Unit,
+    onTopChart: () -> Unit,
     onNightWave: () -> Unit,
 ) {
     data class MixTile(
@@ -613,6 +616,14 @@ private fun ForYouRow(
             scheme.tertiaryContainer,
             scheme.onTertiaryContainer,
             onDiscovery,
+        ),
+        MixTile(
+            "Чарт дня",
+            "Главные хиты",
+            Icons.Default.TrendingUp,
+            scheme.primaryContainer,
+            scheme.onPrimaryContainer,
+            onTopChart,
         ),
         MixTile(
             "Ночной эфир",

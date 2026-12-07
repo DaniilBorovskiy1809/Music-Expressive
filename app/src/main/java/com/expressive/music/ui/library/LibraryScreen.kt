@@ -360,47 +360,68 @@ private fun TracksTab(
     onFavorite: (Track) -> Unit,
     onPickPlaylist: (Track) -> Unit,
 ) {
-    if (tracks.isEmpty()) {
-        EmptyState(
-            icon = Icons.Default.Search,
-            title = "Треков пока нет",
-            subtitle = "Найдите музыку во вкладке «Поиск» — она попадёт сюда",
-        )
-        return
-    }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 24.dp),
-    ) {
-        itemsIndexed(tracks) { index, track ->
-            TrackRow(
-                track = track,
-                onClick = { onPlay(index) },
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
-                subtitle = if (track.album != null) "${track.displayArtist} · ${track.displayAlbum}"
-                else track.displayArtist,
-                trailing = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (favoriteIds.contains(track.id)) {
-                            Icon(
-                                imageVector = Icons.Default.Favorite,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                        }
-                        TrackActionsMenu(
-                            track = track,
-                            onPlayNext = { onPlayNext(track) },
-                            onAddToQueue = { onQueue(track) },
-                            onDownload = if (track.isLocal) null else ({ onDownload(track) }),
-                            onToggleFavorite = { onFavorite(track) },
-                            onAddToPlaylist = { onPickPlaylist(track) },
-                        )
-                    }
-                },
+    var onlyFavorites by remember { mutableStateOf(false) }
+    val shown = if (onlyFavorites) tracks.filter { it.id in favoriteIds } else tracks
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (tracks.isNotEmpty() && favoriteIds.isNotEmpty()) {
+            ConnectedButtonGroup(
+                items = listOf(
+                    ConnectedGroupItem("all", "Все (${tracks.size})"),
+                    ConnectedGroupItem("fav", "Любимые (${tracks.count { it.id in favoriteIds }})"),
+                ),
+                selectedId = if (onlyFavorites) "fav" else "all",
+                onSelect = { onlyFavorites = it == "fav" },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
+            Spacer(modifier = Modifier.height(6.dp))
+        }
+
+        if (shown.isEmpty()) {
+            EmptyState(
+                icon = if (onlyFavorites) Icons.Default.Favorite else Icons.Default.Search,
+                title = if (onlyFavorites) "Любимых треков пока нет" else "Треков пока нет",
+                subtitle = if (onlyFavorites) "Нажимайте сердечко в плеере или поиске"
+                else "Найдите музыку во вкладке «Поиск» — она попадёт сюда",
+            )
+            return
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 24.dp),
+        ) {
+            itemsIndexed(shown) { _, track ->
+                val originalIndex = tracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                TrackRow(
+                    track = track,
+                    onClick = { onPlay(originalIndex) },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                    subtitle = if (track.album != null) "${track.displayArtist} · ${track.displayAlbum}"
+                    else track.displayArtist,
+                    trailing = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (favoriteIds.contains(track.id)) {
+                                Icon(
+                                    imageVector = Icons.Default.Favorite,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                            }
+                            TrackActionsMenu(
+                                track = track,
+                                onPlayNext = { onPlayNext(track) },
+                                onAddToQueue = { onQueue(track) },
+                                onDownload = if (track.isLocal) null else ({ onDownload(track) }),
+                                onToggleFavorite = { onFavorite(track) },
+                                onAddToPlaylist = { onPickPlaylist(track) },
+                            )
+                        }
+                    },
+                )
+            }
         }
     }
 }

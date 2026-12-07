@@ -1,9 +1,8 @@
 package com.expressive.music.ui.player
 
-import android.annotation.SuppressLint
-import android.webkit.WebChromeClient
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import android.content.Intent
+import android.net.Uri
+import android.view.TextureView
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -44,6 +43,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloseFullscreen
@@ -56,15 +56,22 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Textsms
+import androidx.compose.material.icons.filled.ThumbDownOffAlt
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -72,9 +79,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -88,6 +97,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -95,6 +105,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
 import coil.compose.AsyncImage
 import com.expressive.music.data.model.Track
 import com.expressive.music.ui.components.EmptyState
@@ -102,11 +115,13 @@ import com.expressive.music.ui.components.ExpressivePlayButton
 import com.expressive.music.ui.components.PlaylistPickerDialog
 import com.expressive.music.ui.components.TrackRow
 import com.expressive.music.ui.components.WavyAudioSlider
+import com.expressive.music.ui.components.WavyProgressIndicator
 import com.expressive.music.ui.theme.ExpressiveCorners
 import com.expressive.music.ui.theme.ExpressiveMotion
 import com.expressive.music.ui.theme.ScreenBackground
 import com.expressive.music.ui.theme.rememberArtworkGradient
 import com.expressive.music.util.formatDuration
+import kotlinx.coroutines.delay
 
 private enum class PlayerTab(val label: String, val icon: ImageVector) {
     ARTWORK("Обложка", Icons.Default.GraphicEq),
@@ -127,7 +142,9 @@ fun PlayerScreen(
     val clipState by viewModel.clipState.collectAsStateWithLifecycle()
     val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
     val downloadedIds by viewModel.downloadedIds.collectAsStateWithLifecycle()
+    val radioLoading by viewModel.radioLoading.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle(initialValue = emptyList())
+    val context = LocalContext.current
     val track = state.current
 
     var tab by remember { mutableStateOf(PlayerTab.ARTWORK) }
@@ -273,7 +290,29 @@ fun PlayerScreen(
                 if (track != null) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .clickable {
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, viewModel.buildShareText(track))
+                                }
+                                context.startActivity(Intent.createChooser(intent, "Поделиться треком"))
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = "Поделиться",
+                            tint = Color.White,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
                             .clip(CircleShape)
                             .background(Color.White.copy(alpha = 0.12f))
                             .clickable { showPlaylistPicker = true },
@@ -283,10 +322,10 @@ fun PlayerScreen(
                             imageVector = Icons.Default.PlaylistAdd,
                             contentDescription = "В плейлист",
                             tint = Color.White,
-                            modifier = Modifier.size(21.dp),
+                            modifier = Modifier.size(20.dp),
                         )
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                 }
 
                 val isDownloaded = track != null && downloadedIds.contains(track.id)
@@ -475,7 +514,24 @@ fun PlayerScreen(
                                     },
                             )
                         }
-                        Spacer(modifier = Modifier.width(12.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        // Yandex Music signature: Dislike button
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.10f))
+                                .clickable { viewModel.dislikeCurrentTrack() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ThumbDownOffAlt,
+                                contentDescription = "Не нравится",
+                                tint = Color.White.copy(alpha = 0.80f),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
                         val isFav = favoriteIds.contains(track.id)
                         val favBg by animateColorAsState(
                             targetValue = if (isFav) {
@@ -595,24 +651,31 @@ fun PlayerScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Quick Utility Pills (Sleep Timer & Speed)
+                    // Quick Utility Pills (Track Radio, Sleep Timer & Speed)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         UtilityPill(
+                            icon = Icons.Default.AutoAwesome,
+                            label = if (radioLoading) "Волна…" else "Волна",
+                            active = radioLoading,
+                            onClick = { viewModel.startTrackRadio() },
+                            modifier = Modifier.weight(1f),
+                        )
+                        UtilityPill(
                             icon = Icons.Default.Bedtime,
-                            label = state.sleepTimerRemainingMs?.let { "Сон: ${formatDuration(it)}" } ?: "Таймер сна",
+                            label = state.sleepTimerRemainingMs?.let { formatDuration(it) } ?: "Сон",
                             active = state.sleepTimerRemainingMs != null,
                             onClick = { viewModel.controller.cycleSleepTimer() },
                             modifier = Modifier.weight(1f),
                         )
                         UtilityPill(
                             icon = Icons.Default.Speed,
-                            label = "Скорость ${state.playbackSpeed}x",
+                            label = "${state.playbackSpeed}x",
                             active = state.playbackSpeed != 1f,
                             onClick = { viewModel.controller.cyclePlaybackSpeed() },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(0.85f),
                         )
                     }
 
@@ -1019,17 +1082,21 @@ private fun LyricsPanel(
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
+/**
+ * Нативный HD-плеер видеоклипов на ExoPlayer + TextureView (без ошибок встраивания WebView).
+ */
 @Composable
 private fun YouTubeClipPanel(
     clipState: ClipUiState,
     onRetry: () -> Unit,
 ) {
+    val context = LocalContext.current
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .clip(RoundedCornerShape(ExpressiveCorners.ExtraLarge))
-            .background(MaterialTheme.colorScheme.surfaceContainerLow),
+            .background(Color.Black),
         contentAlignment = Alignment.Center,
     ) {
         when {
@@ -1038,34 +1105,157 @@ private fun YouTubeClipPanel(
                     CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = "Ищем официальный клип на YouTube…",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = "Загружаем HD-клип…",
+                        color = Color.White.copy(alpha = 0.80f),
                     )
                 }
             }
 
-            clipState.videoId != null -> {
-                val videoId = clipState.videoId
+            !clipState.streamUrl.isNullOrBlank() -> {
+                val streamUrl = clipState.streamUrl
+                val videoPlayer = remember(streamUrl) {
+                    ExoPlayer.Builder(context).build().apply {
+                        setMediaItem(MediaItem.fromUri(streamUrl))
+                        repeatMode = Player.REPEAT_MODE_ONE
+                        playWhenReady = true
+                        prepare()
+                    }
+                }
+                var isPlaying by remember(streamUrl) { mutableStateOf(true) }
+                var muted by remember(streamUrl) { mutableStateOf(false) }
+                var positionMs by remember(streamUrl) { mutableLongStateOf(0L) }
+                var durationMs by remember(streamUrl) { mutableLongStateOf(1L) }
+
+                DisposableEffect(videoPlayer) {
+                    val listener = object : Player.Listener {
+                        override fun onIsPlayingChanged(playing: Boolean) {
+                            isPlaying = playing
+                        }
+                    }
+                    videoPlayer.addListener(listener)
+                    onDispose {
+                        videoPlayer.removeListener(listener)
+                        videoPlayer.release()
+                    }
+                }
+
+                LaunchedEffect(videoPlayer) {
+                    while (true) {
+                        positionMs = videoPlayer.currentPosition.coerceAtLeast(0L)
+                        durationMs = videoPlayer.duration.takeIf { it > 0L } ?: 1L
+                        delay(500L)
+                    }
+                }
+
                 AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { context ->
-                        WebView(context).apply {
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.mediaPlaybackRequiresUserGesture = false
-                            webChromeClient = WebChromeClient()
-                            webViewClient = WebViewClient()
-                            setBackgroundColor(android.graphics.Color.BLACK)
-                            loadUrl("https://www.youtube-nocookie.com/embed/$videoId?autoplay=1&rel=0&playsinline=1")
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable {
+                            if (videoPlayer.isPlaying) videoPlayer.pause() else videoPlayer.play()
+                        },
+                    factory = { ctx ->
+                        TextureView(ctx).also { tv ->
+                            videoPlayer.setVideoTextureView(tv)
                         }
                     },
-                    update = { webView ->
-                        val target = "https://www.youtube-nocookie.com/embed/$videoId?autoplay=1&rel=0&playsinline=1"
-                        if (webView.url != target) {
-                            webView.loadUrl(target)
-                        }
+                    update = { tv ->
+                        videoPlayer.setVideoTextureView(tv)
                     },
                 )
+
+                // Top-right controls: Mute & Open in YouTube
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .clickable {
+                                muted = !muted
+                                videoPlayer.volume = if (muted) 0f else 1f
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                            contentDescription = "Звук",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    clipState.videoId?.let { vid ->
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.55f))
+                                .clickable {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$vid"))
+                                        )
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.OpenInNew,
+                                contentDescription = "Открыть в YouTube",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+
+                // Bottom play/pause + wavy progress bar overlay
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(Color.Black.copy(alpha = 0.52f))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                            .clickable {
+                                if (videoPlayer.isPlaying) videoPlayer.pause() else videoPlayer.play()
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (isPlaying) "Пауза" else "Играть",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    WavyProgressIndicator(
+                        progress = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f),
+                        isAnimating = isPlaying,
+                        strokeWidth = 3.dp,
+                        amplitude = 2.dp,
+                        activeColor = MaterialTheme.colorScheme.primary,
+                        trackColor = Color.White.copy(alpha = 0.25f),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = formatDuration(positionMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                    )
+                }
             }
 
             else -> {
@@ -1083,7 +1273,7 @@ private fun YouTubeClipPanel(
                     Text(
                         text = clipState.error ?: "Клип не найден",
                         style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = Color.White,
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                     Box(
