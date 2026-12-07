@@ -3,9 +3,12 @@ package com.expressive.music.ui.home
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.expressive.music.BuildConfig
 import com.expressive.music.MusicApp
 import com.expressive.music.data.model.Album
 import com.expressive.music.data.model.Track
+import com.expressive.music.data.update.AppUpdater
+import com.expressive.music.data.update.UpdateInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -77,6 +80,8 @@ data class HomeState(
     val favorites: List<Track> = emptyList(),
     val albums: List<Album> = emptyList(),
     val hasLocalMusic: Boolean = false,
+    val availableUpdate: UpdateInfo? = null,
+    val updateProgress: Float? = null,
     val error: String? = null,
 )
 
@@ -94,6 +99,34 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         refresh()
+        checkForUpdates()
+    }
+
+    fun checkForUpdates() {
+        viewModelScope.launch {
+            if (container.preferences.isOfflineMode()) return@launch
+            val update = AppUpdater.checkLatest(BuildConfig.VERSION_NAME)
+            if (update != null) {
+                _state.value = _state.value.copy(availableUpdate = update)
+            }
+        }
+    }
+
+    fun installUpdate() {
+        val update = _state.value.availableUpdate ?: return
+        if (_state.value.updateProgress != null) return
+        viewModelScope.launch {
+            _state.value = _state.value.copy(updateProgress = 0.05f)
+            val ok = AppUpdater.downloadAndInstall(
+                context = getApplication(),
+                apkUrl = update.downloadUrl,
+                onProgress = { p -> _state.value = _state.value.copy(updateProgress = p) },
+            )
+            _state.value = _state.value.copy(
+                updateProgress = null,
+                error = if (!ok) "Не удалось скачать обновление" else null,
+            )
+        }
     }
 
     fun toggleOfflineMode() {

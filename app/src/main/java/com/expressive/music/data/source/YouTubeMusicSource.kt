@@ -7,49 +7,47 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 
 /**
- * Полноценный поиск и парсинг полных треков через открытые инстансы Piped API (YouTube Music)
- * с автоматическим переключением зеркал и резервным Invidious API.
+ * Надёжный поиск и воспроизведение ПОЛНЫХ треков:
+ * 1) Прямой YouTube InnerTube API (youtubei/v1/search + youtubei/v1/player) — без сторонних зеркал, полные треки
+ * 2) Резервные открытые зеркала Piped / Invidious
+ * 3) Поддержка прямых ссылок YouTube / YouTube Music и поиска официальных клипов.
  */
 class YouTubeMusicSource : MusicSource {
 
     override val id: String = "ytmusic"
     override val title: String = "YouTube Music"
 
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    private val videoIdRegex = Regex("""(?:v=|youtu\.be/|shorts/|embed/)([A-Za-z0-9_-]{11})""")
+
     private val pipedMirrors = listOf(
         "https://pipedapi.kavin.rocks",
         "https://pipedapi.adminforge.de",
         "https://api.piped.yt",
-        "https://pipedapi.in.projectsegfau.lt",
     )
-
-    private val invidiousMirrors = listOf(
-        "https://inv.nadeko.net",
-        "https://yewtu.be",
-        "https://iv.ggtyler.dev",
-    )
-
-    private val videoIdRegex = Regex("""(?:v=|youtu\.be/|shorts/|embed/)([A-Za-z0-9_-]{11})""")
 
     override suspend fun search(query: String, limit: Int): List<Track> {
         if (query.isBlank()) return emptyList()
 
-        // 1) Пробуем Piped API (music_songs — именно музыкальные треки)
+        // 1) Прямой InnerTube search + player (работает без сторонних зеркал)
+        val innerTubeTracks = runCatching { searchInnerTube(query, limit) }.getOrNull()
+        if (!innerTubeTracks.isNullOrEmpty()) return innerTubeTracks
+
+        // 2) Резерв: Piped зеркала
         for (mirror in pipedMirrors) {
             val found = runCatching { searchPiped(mirror, query, limit) }.getOrNull()
-            if (!found.isNullOrEmpty()) return found
-        }
-
-        // 2) Резерв: Invidious API
-        for (mirror in invidiousMirrors) {
-            val found = runCatching { searchInvidious(mirror, query, limit) }.getOrNull()
             if (!found.isNullOrEmpty()) return found
         }
 
@@ -58,16 +56,219 @@ class YouTubeMusicSource : MusicSource {
 
     override suspend fun resolveUrl(url: String): List<Track> {
         val videoId = videoIdRegex.find(url)?.groupValues?.getOrNull(1) ?: return emptyList()
+        val direct = runCatching { resolveInnerTubeStream(videoId) }.getOrNull()
+        if (direct != null) return listOf(direct)
+
         for (mirror in pipedMirrors) {
             val track = runCatching { resolvePipedStream(mirror, videoId) }.getOrNull()
             if (track != null) return listOf(track)
         }
-        for (mirror in invidiousMirrors) {
-            val track = runCatching { resolveInvidiousStream(mirror, videoId) }.getOrNull()
-            if (track != null) return listOf(track)
-        }
         return emptyList()
     }
+
+    /** Ищет официальный видеоклип на YouTube для вкладки «Клип» в плеере. */
+    suspend fun findVideoClipId(artist: String, title: String): String? {
+        val query = "$artist $title official music video".trim()
+        if (query.isBlank()) return null
+
+        val direct = runCatching { searchInnerTubeCandidates(query, limit = 3).firstOrNull()?.videoId }.getOrNull()
+        if (direct != null) return direct
+
+        for (mirror in pipedMirrors) {
+            val url = "$mirror/search".toHttpUrlOrNull()
+                ?.newBuilder()
+                ?.addQueryParameter("q", query)
+                ?.addQueryParameter("filter", "videos")
+                ?.build()
+                ?.toString()
+                ?: continue
+            val videoId = runCatching {
+                val body = Http.bodyString(url)
+                val root = Http.json.parseToJsonElement(body) as? JsonObject ?: return@runCatching null
+                val items = root["items"] as? JsonArray ?: return@runCatching null
+                items.filterIsInstance<JsonObject>()
+                    .firstNotNullOfOrNull { item ->
+                        item.str("url")?.let { videoIdRegex.find(it)?.groupValues?.getOrNull(1) }
+                    }
+            }.getOrNull()
+            if (videoId != null) return videoId
+        }
+        return null
+    }
+
+    // ------------------------------------------------------------- InnerTube (direct)
+
+    private suspend fun searchInnerTube(query: String, limit: Int): List<Track> {
+        val candidates = searchInnerTubeCandidates(query, limit.coerceAtMost(8))
+        if (candidates.isEmpty()) return emptyList()
+
+        return coroutineScope {
+            candidates.map { c ->
+                async {
+                    withTimeoutOrNull(8_000L) {
+                        resolveInnerTubeStream(c.videoId, fallback = c)
+                    }
+                }
+            }.awaitAll().filterNotNull()
+        }
+    }
+
+    private suspend fun searchInnerTubeCandidates(query: String, limit: Int): List<Candidate> {
+        val payload = """
+            {
+              "context": {
+                "client": {
+                  "clientName": "WEB",
+                  "clientVersion": "2.20241120.01.00",
+                  "hl": "ru",
+                  "gl": "RU"
+                }
+              },
+              "query": ${JsonPrimitive(query)}
+            }
+        """.trimIndent()
+
+        val request = Request.Builder()
+            .url("https://www.youtube.com/youtubei/v1/search?prettyPrint=false")
+            .post(payload.toRequestBody(jsonMediaType))
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36")
+            .header("Origin", "https://www.youtube.com")
+            .build()
+
+        val body = Http.newCall(request).use { resp ->
+            if (!resp.isSuccessful) return emptyList()
+            resp.body?.string().orEmpty()
+        }
+        if (body.isBlank()) return emptyList()
+
+        val root = Http.json.parseToJsonElement(body)
+        val out = ArrayList<Candidate>()
+        collectVideoRenderers(root, out, limit)
+        return out.distinctBy { it.videoId }.take(limit)
+    }
+
+    private fun collectVideoRenderers(node: JsonElement, out: MutableList<Candidate>, limit: Int) {
+        if (out.size >= limit) return
+        when (node) {
+            is JsonObject -> {
+                val renderer = node["videoRenderer"] as? JsonObject
+                if (renderer != null) {
+                    val videoId = renderer.str("videoId")
+                    if (!videoId.isNullOrBlank() && videoId.length == 11) {
+                        val title = extractRunsText(renderer["title"]) ?: ""
+                        val artist = cleanArtist(
+                            extractRunsText(renderer["ownerText"])
+                                ?: extractRunsText(renderer["longBylineText"])
+                                ?: "Неизвестный",
+                        )
+                        val durationText = extractSimpleText(renderer["lengthText"])
+                        val durationMs = parseDurationMs(durationText)
+                        val thumb = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+                        if (title.isNotBlank()) {
+                            out += Candidate(videoId, title, artist, thumb, durationMs)
+                        }
+                    }
+                    return
+                }
+                for (value in node.values) {
+                    if (out.size >= limit) break
+                    collectVideoRenderers(value, out, limit)
+                }
+            }
+            is JsonArray -> {
+                for (item in node) {
+                    if (out.size >= limit) break
+                    collectVideoRenderers(item, out, limit)
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    private suspend fun resolveInnerTubeStream(
+        videoId: String,
+        fallback: Candidate? = null,
+    ): Track? {
+        // Пробуем ANDROID_VR и IOS клиенты — они отдают прямые audio URL без подписи
+        val clients = listOf(
+            Triple("ANDROID_VR", "1.60.19", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"),
+            Triple("IOS", "19.45.4", "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)"),
+        )
+
+        for ((clientName, clientVersion, ua) in clients) {
+            val payload = """
+                {
+                  "videoId": "$videoId",
+                  "context": {
+                    "client": {
+                      "clientName": "$clientName",
+                      "clientVersion": "$clientVersion",
+                      "hl": "ru",
+                      "gl": "RU"
+                    }
+                  },
+                  "contentCheckOk": true,
+                  "racyCheckOk": true
+                }
+            """.trimIndent()
+
+            val request = Request.Builder()
+                .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+                .post(payload.toRequestBody(jsonMediaType))
+                .header("User-Agent", ua)
+                .header("X-YouTube-Client-Name", if (clientName == "IOS") "5" else "28")
+                .header("X-YouTube-Client-Version", clientVersion)
+                .build()
+
+            val track = runCatching {
+                Http.newCall(request).use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val body = resp.body?.string() ?: return@use null
+                    val root = Http.json.parseToJsonElement(body) as? JsonObject ?: return@use null
+                    val streamingData = root["streamingData"] as? JsonObject ?: return@use null
+                    val formats = streamingData["adaptiveFormats"] as? JsonArray ?: return@use null
+
+                    val bestAudio = formats.filterIsInstance<JsonObject>()
+                        .filter {
+                            it.str("mimeType").orEmpty().startsWith("audio/") &&
+                                !it.str("url").isNullOrBlank()
+                        }
+                        .sortedWith(
+                            compareByDescending<JsonObject> {
+                                it.str("mimeType").orEmpty().contains("mp4", ignoreCase = true)
+                            }.thenByDescending { it.intVal("bitrate") ?: 0 },
+                        )
+                        .firstOrNull()
+                        ?: return@use null
+
+                    val streamUrl = bestAudio.str("url") ?: return@use null
+                    val details = root["videoDetails"] as? JsonObject
+                    val title = fallback?.title ?: details?.str("title") ?: "Трек"
+                    val artist = fallback?.artist ?: cleanArtist(details?.str("author") ?: "Неизвестный")
+                    val durationMs = fallback?.durationMs
+                        ?: details?.str("lengthSeconds")?.toLongOrNull()?.times(1000L)
+                    val artwork = fallback?.artwork ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+
+                    Track(
+                        id = "ytmusic:$videoId",
+                        title = title,
+                        artist = artist,
+                        album = null,
+                        durationMs = durationMs,
+                        artworkUri = artwork,
+                        playbackUri = streamUrl,
+                        sourceId = id,
+                        sourceName = this.title,
+                    )
+                }
+            }.getOrNull()
+
+            if (track != null) return track
+        }
+        return null
+    }
+
+    // ------------------------------------------------------------- Piped fallback
 
     private suspend fun searchPiped(mirror: String, query: String, limit: Int): List<Track> {
         val url = "$mirror/search".toHttpUrlOrNull()
@@ -92,7 +293,7 @@ class YouTubeMusicSource : MusicSource {
                 val durationSec = item.longVal("duration")
                 Candidate(videoId, title, artist, thumb, durationSec?.times(1000L))
             }
-            .take(limit.coerceAtMost(10))
+            .take(limit.coerceAtMost(8))
 
         if (candidates.isEmpty()) return emptyList()
 
@@ -128,7 +329,6 @@ class YouTubeMusicSource : MusicSource {
             ?: return null
 
         val streamUrl = bestAudio.str("url") ?: return null
-        val mime = bestAudio.str("mimeType")?.substringBefore(';')?.trim()
         val title = fallback?.title ?: root.str("title") ?: "Трек"
         val artist = fallback?.artist ?: cleanArtist(root.str("uploader") ?: "Неизвестный")
         val artwork = fallback?.artwork ?: root.str("thumbnailUrl")
@@ -147,126 +347,29 @@ class YouTubeMusicSource : MusicSource {
         )
     }
 
-    private suspend fun searchInvidious(mirror: String, query: String, limit: Int): List<Track> {
-        val url = "$mirror/api/v1/search".toHttpUrlOrNull()
-            ?.newBuilder()
-            ?.addQueryParameter("q", query)
-            ?.addQueryParameter("type", "video")
-            ?.build()
-            ?.toString()
-            ?: return emptyList()
+    // ------------------------------------------------------------- helpers
 
-        val body = Http.bodyString(url)
-        val items = Http.json.parseToJsonElement(body) as? JsonArray ?: return emptyList()
-
-        val candidates = items.filterIsInstance<JsonObject>()
-            .mapNotNull { item ->
-                val videoId = item.str("videoId")?.takeIf { it.length == 11 } ?: return@mapNotNull null
-                val title = item.str("title")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                val artist = cleanArtist(item.str("author") ?: "Неизвестный")
-                val durationSec = item.longVal("lengthSeconds")
-                val thumb = (item["videoThumbnails"] as? JsonArray)
-                    ?.filterIsInstance<JsonObject>()
-                    ?.firstOrNull()
-                    ?.str("url")
-                Candidate(videoId, title, artist, thumb, durationSec?.times(1000L))
-            }
-            .take(limit.coerceAtMost(8))
-
-        if (candidates.isEmpty()) return emptyList()
-
-        return coroutineScope {
-            candidates.map { c ->
-                async {
-                    withTimeoutOrNull(7_000L) {
-                        resolveInvidiousStream(mirror, c.videoId, fallback = c)
-                    }
-                }
-            }.awaitAll().filterNotNull()
-        }
+    private fun extractRunsText(element: JsonElement?): String? {
+        val obj = element as? JsonObject ?: return null
+        obj.str("simpleText")?.takeIf { it.isNotBlank() }?.let { return it }
+        val runs = obj["runs"] as? JsonArray ?: return null
+        return runs.filterIsInstance<JsonObject>()
+            .mapNotNull { it.str("text") }
+            .joinToString("")
+            .takeIf { it.isNotBlank() }
     }
 
-    private suspend fun resolveInvidiousStream(
-        mirror: String,
-        videoId: String,
-        fallback: Candidate? = null,
-    ): Track? {
-        val body = Http.bodyString("$mirror/api/v1/videos/$videoId")
-        val root = Http.json.parseToJsonElement(body) as? JsonObject ?: return null
-        val formats = root["adaptiveFormats"] as? JsonArray ?: return null
+    private fun extractSimpleText(element: JsonElement?): String? =
+        (element as? JsonObject)?.str("simpleText")
 
-        val bestAudio = formats.filterIsInstance<JsonObject>()
-            .filter { it.str("type").orEmpty().startsWith("audio/") && !it.str("url").isNullOrBlank() }
-            .sortedWith(
-                compareByDescending<JsonObject> { it.str("type").orEmpty().contains("mp4", ignoreCase = true) }
-                    .thenByDescending { it.str("bitrate")?.toIntOrNull() ?: 0 },
-            )
-            .firstOrNull()
-            ?: return null
-
-        val streamUrl = bestAudio.str("url") ?: return null
-        val mime = bestAudio.str("type")?.substringBefore(';')?.trim()
-        val title = fallback?.title ?: root.str("title") ?: "Трек"
-        val artist = fallback?.artist ?: cleanArtist(root.str("author") ?: "Неизвестный")
-        val artwork = fallback?.artwork
-        val durationMs = fallback?.durationMs ?: root.longVal("lengthSeconds")?.times(1000L)
-
-        return Track(
-            id = "ytmusic:$videoId",
-            title = title,
-            artist = artist,
-            album = null,
-            durationMs = durationMs,
-            artworkUri = artwork,
-            playbackUri = streamUrl,
-            sourceId = id,
-            sourceName = this.title,
-        )
-    }
-
-    /** Ищет официальный видеоклип на YouTube для вкладки «Клип» в плеере. */
-    suspend fun findVideoClipId(artist: String, title: String): String? {
-        val query = "$artist $title official music video".trim()
-        if (query.isBlank()) return null
-
-        for (mirror in pipedMirrors) {
-            val url = "$mirror/search".toHttpUrlOrNull()
-                ?.newBuilder()
-                ?.addQueryParameter("q", query)
-                ?.addQueryParameter("filter", "videos")
-                ?.build()
-                ?.toString()
-                ?: continue
-            val videoId = runCatching {
-                val body = Http.bodyString(url)
-                val root = Http.json.parseToJsonElement(body) as? JsonObject ?: return@runCatching null
-                val items = root["items"] as? JsonArray ?: return@runCatching null
-                items.filterIsInstance<JsonObject>()
-                    .firstNotNullOfOrNull { item ->
-                        item.str("url")?.let { videoIdRegex.find(it)?.groupValues?.getOrNull(1) }
-                    }
-            }.getOrNull()
-            if (videoId != null) return videoId
+    private fun parseDurationMs(text: String?): Long? {
+        if (text.isNullOrBlank()) return null
+        val parts = text.trim().split(':').mapNotNull { it.toLongOrNull() }
+        return when (parts.size) {
+            2 -> (parts[0] * 60 + parts[1]) * 1000L
+            3 -> (parts[0] * 3600 + parts[1] * 60 + parts[2]) * 1000L
+            else -> null
         }
-
-        for (mirror in invidiousMirrors) {
-            val url = "$mirror/api/v1/search".toHttpUrlOrNull()
-                ?.newBuilder()
-                ?.addQueryParameter("q", query)
-                ?.addQueryParameter("type", "video")
-                ?.build()
-                ?.toString()
-                ?: continue
-            val videoId = runCatching {
-                val body = Http.bodyString(url)
-                val items = Http.json.parseToJsonElement(body) as? JsonArray ?: return@runCatching null
-                items.filterIsInstance<JsonObject>()
-                    .firstNotNullOfOrNull { it.str("videoId")?.takeIf { id -> id.length == 11 } }
-            }.getOrNull()
-            if (videoId != null) return videoId
-        }
-
-        return null
     }
 
     private fun cleanArtist(raw: String): String = raw

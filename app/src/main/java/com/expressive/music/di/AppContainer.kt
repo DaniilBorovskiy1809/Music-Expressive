@@ -40,13 +40,12 @@ class AppContainer(context: Context) {
     val archiveSource: ArchiveSource = ArchiveSource()
 
     val sources: List<MusicSource> = listOf(
-        crossPlatformSource,
         ytMusicSource,
+        crossPlatformSource,
         localSource,
         WebPageSource(),
         archiveSource,
         FeedSource(),
-        itunesSource,
     )
 
     val registry: SourceRegistry = SourceRegistry(sources)

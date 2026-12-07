@@ -36,9 +36,11 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -130,7 +132,19 @@ fun HomeScreen(
             }
         }
 
-        // Главный блок в стиле Яндекс Музыки — «Моя волна»
+        // Баннер автообновления (если на GitHub есть новая версия)
+        state.availableUpdate?.let { update ->
+            item {
+                UpdateBanner(
+                    version = update.version,
+                    progress = state.updateProgress,
+                    onInstall = { viewModel.installUpdate() },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+            }
+        }
+
+        // Главный блок в стиле Яндекс Музыки — «Моя волна» (минимализм MD3 Expressive)
         item {
             MyWaveHeroCard(
                 mood = state.waveMood,
@@ -247,6 +261,54 @@ fun HomeScreen(
 }
 
 @Composable
+private fun UpdateBanner(
+    version: String,
+    progress: Float?,
+    onInstall: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colorScheme.primaryContainer)
+            .clickable(enabled = progress == null, onClick = onInstall)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Default.SystemUpdate,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Доступно обновление $version",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+                Text(
+                    text = if (progress != null) "Скачиваем APK… ${(progress * 100).toInt()}%" else "Нажмите, чтобы установить",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+                )
+            }
+        }
+        if (progress != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.2f),
+            )
+        }
+    }
+}
+
+@Composable
 private fun MyWaveHeroCard(
     mood: WaveMood,
     loading: Boolean,
@@ -254,66 +316,43 @@ private fun MyWaveHeroCard(
     onSelectMood: (WaveMood) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val primaryColor by animateColorAsState(
-        targetValue = Color(mood.accentHex),
-        animationSpec = tween(600),
-        label = "wavePrimary",
-    )
-    val secondaryColor by animateColorAsState(
-        targetValue = Color(mood.secondaryHex),
-        animationSpec = tween(600),
-        label = "waveSecondary",
-    )
-
+    val accent = MaterialTheme.colorScheme.primary
     val infiniteTransition = rememberInfiniteTransition(label = "waveMotion")
-    val phase by infiniteTransition.animateFloat(
+    val pulse by infiniteTransition.animateFloat(
         initialValue = 0f,
-        targetValue = (2 * Math.PI).toFloat(),
+        targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 7000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
+            animation = tween(durationMillis = 3600, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
         ),
-        label = "wavePhase",
+        label = "wavePulse",
     )
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(Color(0xFF121318))
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(24.dp)),
+            .clip(RoundedCornerShape(28.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(28.dp)),
     ) {
-        // Живой градиентный фон «Моей волны»
+        // Минималистичное мягкое дыхание в тоне приложения
         Canvas(modifier = Modifier.matchParentSize()) {
-            val cx1 = size.width * (0.28f + 0.14f * cos(phase))
-            val cy1 = size.height * (0.32f + 0.12f * sin(phase))
+            val radius = size.width * (0.58f + 0.14f * pulse)
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(primaryColor.copy(alpha = 0.42f), Color.Transparent),
-                    center = Offset(cx1, cy1),
-                    radius = size.width * 0.65f,
+                    colors = listOf(accent.copy(alpha = 0.16f + 0.08f * pulse), Color.Transparent),
+                    center = Offset(size.width * 0.85f, size.height * 0.30f),
+                    radius = radius,
                 ),
-                radius = size.width * 0.65f,
-                center = Offset(cx1, cy1),
-            )
-
-            val cx2 = size.width * (0.76f + 0.12f * sin(phase))
-            val cy2 = size.height * (0.58f + 0.14f * cos(phase))
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(secondaryColor.copy(alpha = 0.36f), Color.Transparent),
-                    center = Offset(cx2, cy2),
-                    radius = size.width * 0.60f,
-                ),
-                radius = size.width * 0.60f,
-                center = Offset(cx2, cy2),
+                radius = radius,
+                center = Offset(size.width * 0.85f, size.height * 0.30f),
             )
         }
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 22.dp, bottom = 16.dp),
+                .padding(top = 20.dp, bottom = 16.dp),
         ) {
             Row(
                 modifier = Modifier
@@ -322,32 +361,17 @@ private fun MyWaveHeroCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = null,
-                            tint = primaryColor,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "БЕСКОНЕЧНЫЙ ПОТОК",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.72f),
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = if (mood == WaveMood.DEFAULT) "Моя волна" else "Волна · ${mood.label}",
+                        text = if (mood == WaveMood.DEFAULT) "Моя волна" else "Моя волна · ${mood.label}",
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.ExtraBold,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = mood.subtitle,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.78f),
+                        color = TextSecondary,
                     )
                 }
 
@@ -355,34 +379,32 @@ private fun MyWaveHeroCard(
 
                 Box(
                     modifier = Modifier
-                        .size(60.dp)
+                        .size(56.dp)
                         .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(listOf(primaryColor, secondaryColor)),
-                        )
+                        .background(MaterialTheme.colorScheme.primary)
                         .clickable(enabled = !loading, onClick = onPlayWave),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (loading) {
                         CircularProgressIndicator(
-                            color = Color.Black,
+                            color = MaterialTheme.colorScheme.onPrimary,
                             strokeWidth = 2.5.dp,
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(22.dp),
                         )
                     } else {
                         Icon(
                             imageVector = Icons.Default.PlayArrow,
                             contentDescription = "Запустить Мою волну",
-                            tint = Color.Black,
-                            modifier = Modifier.size(34.dp),
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(30.dp),
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-            // Настройка волны по настроению
+            // Минималистичные MD3-чипы настроения
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -391,9 +413,10 @@ private fun MyWaveHeroCard(
                     val selected = item == mood
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(50))
+                            .clip(CircleShape)
                             .background(
-                                if (selected) Color.White else Color.White.copy(alpha = 0.10f),
+                                if (selected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.surfaceContainerHighest,
                             )
                             .clickable { onSelectMood(item) }
                             .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -401,8 +424,8 @@ private fun MyWaveHeroCard(
                         Text(
                             text = item.label,
                             style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) Color.Black else Color.White.copy(alpha = 0.9f),
+                            color = if (selected) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
@@ -423,58 +446,29 @@ private fun ForYouRow(
     data class MixTile(
         val title: String,
         val subtitle: String,
-        val start: Color,
-        val end: Color,
         val icon: ImageVector,
         val onClick: () -> Unit,
     )
 
     val mixes = listOf(
-        MixTile(
-            title = "Микс дня",
-            subtitle = if (hasDailyMix) "Собрано для вас" else "Свежая подборка",
-            start = Color(0xFF2B1B54),
-            end = Color(0xFF7B2CBF),
-            icon = Icons.Default.AutoAwesome,
-            onClick = onDailyMix,
-        ),
-        MixTile(
-            title = "Любимое",
-            subtitle = if (hasFavorites) "Вперемешку" else "Ваши лайки",
-            start = Color(0xFF4A1525),
-            end = Color(0xFFD90429),
-            icon = Icons.Default.Favorite,
-            onClick = onFavoritesShuffle,
-        ),
-        MixTile(
-            title = "Открытия",
-            subtitle = "Новые треки",
-            start = Color(0xFF0E3B2E),
-            end = Color(0xFF14B86A),
-            icon = Icons.Default.Shuffle,
-            onClick = onDiscovery,
-        ),
-        MixTile(
-            title = "Ночной эфир",
-            subtitle = "Неон и драйв",
-            start = Color(0xFF102542),
-            end = Color(0xFF3A86FF),
-            icon = Icons.Default.PlayArrow,
-            onClick = onNightWave,
-        ),
+        MixTile("Микс дня", if (hasDailyMix) "Собрано для вас" else "Свежая подборка", Icons.Default.AutoAwesome, onDailyMix),
+        MixTile("Любимое", if (hasFavorites) "Вперемешку" else "Ваши лайки", Icons.Default.Favorite, onFavoritesShuffle),
+        MixTile("Открытия", "Новые треки", Icons.Default.Shuffle, onDiscovery),
+        MixTile("Ночной эфир", "Спокойный ритм", Icons.Default.PlayArrow, onNightWave),
     )
 
     LazyRow(
         contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         items(mixes) { mix ->
             Column(
                 modifier = Modifier
-                    .width(148.dp)
-                    .height(104.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Brush.linearGradient(listOf(mix.start, mix.end)))
+                    .width(142.dp)
+                    .height(96.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
                     .clickable(onClick = mix.onClick)
                     .padding(14.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
@@ -482,22 +476,22 @@ private fun ForYouRow(
                 Icon(
                     imageVector = mix.icon,
                     contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.9f),
-                    modifier = Modifier.size(22.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
                 )
                 Column {
                     Text(
                         text = mix.title,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = mix.subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.8f),
+                        color = TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

@@ -5,7 +5,13 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -64,6 +70,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -79,6 +86,7 @@ import com.expressive.music.ui.components.TrackRow
 import com.expressive.music.ui.theme.Accent
 import com.expressive.music.ui.theme.ScreenBackground
 import com.expressive.music.ui.theme.TextSecondary
+import com.expressive.music.ui.theme.rememberArtworkGradient
 import com.expressive.music.util.formatDuration
 
 private enum class PlayerTab { ARTWORK, LYRICS, CLIP, QUEUE }
@@ -111,17 +119,64 @@ fun PlayerScreen(
         }
     }
 
-    Column(
+    val artworkGradient = rememberArtworkGradient(track?.artworkUri)
+    val glowPrimary by animateColorAsState(
+        targetValue = artworkGradient.primary,
+        animationSpec = tween(900),
+        label = "playerGlowPrimary",
+    )
+    val glowSecondary by animateColorAsState(
+        targetValue = artworkGradient.secondary,
+        animationSpec = tween(900),
+        label = "playerGlowSecondary",
+    )
+    val pulseTransition = rememberInfiniteTransition(label = "artworkPulse")
+    val pulseRaw by pulseTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "pulseFactor",
+    )
+    val pulse = if (state.isPlaying) pulseRaw else 0.2f
+
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFF173A31), Color(0xFF101613), ScreenBackground),
-                )
-            )
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .background(ScreenBackground),
     ) {
+        // Пульсирующий динамический градиент из цветов обложки
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val r1 = size.width * (0.78f + 0.16f * pulse)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(glowPrimary.copy(alpha = 0.55f + 0.18f * pulse), Color.Transparent),
+                    center = Offset(size.width * 0.5f, size.height * 0.28f),
+                    radius = r1,
+                ),
+                radius = r1,
+                center = Offset(size.width * 0.5f, size.height * 0.28f),
+            )
+            val r2 = size.width * (0.68f + 0.14f * (1f - pulse))
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(glowSecondary.copy(alpha = 0.42f + 0.14f * (1f - pulse)), Color.Transparent),
+                    center = Offset(size.width * 0.22f, size.height * 0.58f),
+                    radius = r2,
+                ),
+                radius = r2,
+                center = Offset(size.width * 0.22f, size.height * 0.58f),
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+        ) {
         // шапка
         Row(
             modifier = Modifier
@@ -202,7 +257,9 @@ fun PlayerScreen(
                 }
 
                 PlayerTab.LYRICS -> LyricsPanel(
-                    trackId = track.id,
+                    primaryColor = glowPrimary,
+                    secondaryColor = glowSecondary,
+                    pulse = pulse,
                     lyricsState = lyricsState,
                     positionMs = state.positionMs,
                     fullScreen = fullScreenLyrics,
@@ -404,6 +461,7 @@ fun PlayerScreen(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -457,7 +515,9 @@ private fun PlayerTabButton(
 
 @Composable
 private fun LyricsPanel(
-    trackId: String,
+    primaryColor: Color,
+    secondaryColor: Color,
+    pulse: Float,
     lyricsState: LyricsUiState,
     positionMs: Long,
     fullScreen: Boolean,
@@ -471,24 +531,35 @@ private fun LyricsPanel(
     val lyrics = lyricsState.lyrics
     val listState = rememberLazyListState()
 
-    // Фирменная цветная карточка текстов в стиле Spotify
-    val palettes = listOf(
-        Color(0xFF1D4D3E) to Color(0xFF0E2921),
-        Color(0xFF2C3E6B) to Color(0xFF141E38),
-        Color(0xFF5A2A4A) to Color(0xFF2B1224),
-        Color(0xFF593D1E) to Color(0xFF2B1C0D),
-        Color(0xFF1D4A5A) to Color(0xFF0E252E),
-    )
-    val paletteIndex = (trackId.hashCode() and 0x7fffffff) % palettes.size
-    val (bgTop, bgBottom) = palettes[paletteIndex]
-
     Box(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 6.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(22.dp))
-            .background(Brush.verticalGradient(listOf(bgTop, bgBottom))),
+            .clip(RoundedCornerShape(24.dp))
+            .background(Color(0xFF0E1015)),
     ) {
+        // Пульсирующий градиент обложки на фоне текста в стиле Spotify
+        Canvas(modifier = Modifier.matchParentSize()) {
+            drawRect(
+                brush = Brush.verticalGradient(
+                    listOf(
+                        primaryColor.copy(alpha = 0.85f),
+                        secondaryColor.copy(alpha = 0.72f),
+                        Color(0xFF0C0D12),
+                    ),
+                ),
+            )
+            val r = size.width * (0.70f + 0.18f * pulse)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(primaryColor.copy(alpha = 0.35f + 0.20f * pulse), Color.Transparent),
+                    center = Offset(size.width * 0.5f, size.height * 0.35f),
+                    radius = r,
+                ),
+                radius = r,
+                center = Offset(size.width * 0.5f, size.height * 0.35f),
+            )
+        }
         when {
             lyricsState.loading -> {
                 Column(

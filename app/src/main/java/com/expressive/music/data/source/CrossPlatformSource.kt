@@ -72,18 +72,17 @@ class CrossPlatformSource(
                 async {
                     val matched = withTimeoutOrNull(8_000L) {
                         ytMusic.search("${meta.artist} ${meta.title}", limit = 2).firstOrNull()
-                    }
-                    val stream = matched?.playbackUri ?: meta.preview ?: return@async null
+                    } ?: return@async null
                     Track(
-                        id = matched?.id ?: "catalog:${meta.id}",
+                        id = matched.id,
                         title = meta.title,
                         artist = meta.artist,
                         album = meta.album,
-                        durationMs = matched?.durationMs ?: meta.durationMs,
-                        artworkUri = meta.artwork ?: matched?.artworkUri,
-                        playbackUri = stream,
-                        sourceId = if (matched != null) "ytmusic" else id,
-                        sourceName = if (matched != null) "Каталог (полный)" else "Каталог (превью)",
+                        durationMs = matched.durationMs ?: meta.durationMs,
+                        artworkUri = meta.artwork ?: matched.artworkUri,
+                        playbackUri = matched.playbackUri,
+                        sourceId = "ytmusic",
+                        sourceName = "Полный трек",
                     )
                 }
             }.awaitAll().filterNotNull()
