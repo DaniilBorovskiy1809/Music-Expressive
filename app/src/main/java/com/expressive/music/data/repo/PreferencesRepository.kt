@@ -20,10 +20,19 @@ import kotlinx.serialization.builtins.serializer
 
 private val Context.settingsStore: DataStore<Preferences> by preferencesDataStore(name = "expressive_settings")
 
+data class TrackStat(
+    val title: String,
+    val artist: String,
+    val plays: Int,
+)
+
 data class ListeningStats(
     val totalPlays: Int = 0,
     val totalListenMs: Long = 0L,
+    val uniqueArtists: Int = 0,
+    val uniqueTracks: Int = 0,
     val topArtists: List<Pair<String, Int>> = emptyList(),
+    val topTracks: List<TrackStat> = emptyList(),
 )
 
 /** Настройки приложения, офлайн-режим, видимость локальных файлов и статистика прослушиваний. */
@@ -35,8 +44,9 @@ class PreferencesRepository(private val context: Context) {
     private val keyTotalPlays = intPreferencesKey("stats_total_plays")
     private val keyTotalListenMs = longPreferencesKey("stats_total_listen_ms")
     private val keyArtistCounts = stringPreferencesKey("stats_artist_counts")
+    private val keyTrackCounts = stringPreferencesKey("stats_track_counts")
 
-    private val artistMapSerializer = MapSerializer(String.serializer(), Int.serializer())
+    private val countMapSerializer = MapSerializer(String.serializer(), Int.serializer())
 
     @Volatile
     var showLocalDeviceMusicCached: Boolean = false
@@ -58,22 +68,41 @@ class PreferencesRepository(private val context: Context) {
 
     val stats: Flow<ListeningStats> = context.settingsStore.data
         .map { prefs ->
-            val rawArtists = prefs[keyArtistCounts]
-            val map = if (rawArtists.isNullOrBlank()) {
-                emptyMap()
-            } else {
-                runCatching { Http.json.decodeFromString(artistMapSerializer, rawArtists) }
-                    .getOrDefault(emptyMap())
-            }
+            val artistMap = decodeCounts(prefs[keyArtistCounts])
+            val trackMap = decodeCounts(prefs[keyTrackCounts])
+
+            val topArtists = artistMap.entries
+                .sortedByDescending { it.value }
+                .take(7)
+                .map { it.key to it.value }
+
+            val topTracks = trackMap.entries
+                .sortedByDescending { it.value }
+                .take(7)
+                .map { (composite, plays) ->
+                    val parts = composite.split("|||", limit = 2)
+                    TrackStat(
+                        title = parts.getOrElse(0) { composite },
+                        artist = parts.getOrElse(1) { "" },
+                        plays = plays,
+                    )
+                }
+
             ListeningStats(
                 totalPlays = prefs[keyTotalPlays] ?: 0,
                 totalListenMs = prefs[keyTotalListenMs] ?: 0L,
-                topArtists = map.entries
-                    .sortedByDescending { it.value }
-                    .take(5)
-                    .map { it.key to it.value },
+                uniqueArtists = artistMap.size,
+                uniqueTracks = trackMap.size,
+                topArtists = topArtists,
+                topTracks = topTracks,
             )
         }
+
+    private fun decodeCounts(raw: String?): Map<String, Int> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching { Http.json.decodeFromString(countMapSerializer, raw) }
+            .getOrDefault(emptyMap())
+    }
 
     suspend fun lastPlayedOnce(): Track? = lastPlayed.first()
 
@@ -109,12 +138,17 @@ class PreferencesRepository(private val context: Context) {
 
                 val artist = track.displayArtist.trim()
                 if (artist.isNotBlank() && artist != "Неизвестный исполнитель") {
-                    val currentMap = prefs[keyArtistCounts]
-                        ?.let { runCatching { Http.json.decodeFromString(artistMapSerializer, it) }.getOrNull() }
-                        ?.toMutableMap()
-                        ?: mutableMapOf()
-                    currentMap[artist] = (currentMap[artist] ?: 0) + 1
-                    prefs[keyArtistCounts] = Http.json.encodeToString(artistMapSerializer, currentMap)
+                    val artistMap = decodeCounts(prefs[keyArtistCounts]).toMutableMap()
+                    artistMap[artist] = (artistMap[artist] ?: 0) + 1
+                    prefs[keyArtistCounts] = Http.json.encodeToString(countMapSerializer, artistMap)
+                }
+
+                val title = track.title.trim()
+                if (title.isNotBlank()) {
+                    val trackKey = "$title|||$artist"
+                    val trackMap = decodeCounts(prefs[keyTrackCounts]).toMutableMap()
+                    trackMap[trackKey] = (trackMap[trackKey] ?: 0) + 1
+                    prefs[keyTrackCounts] = Http.json.encodeToString(countMapSerializer, trackMap)
                 }
             }
         }
@@ -126,6 +160,7 @@ class PreferencesRepository(private val context: Context) {
                 prefs[keyTotalPlays] = 0
                 prefs[keyTotalListenMs] = 0L
                 prefs.remove(keyArtistCounts)
+                prefs.remove(keyTrackCounts)
             }
         }
     }

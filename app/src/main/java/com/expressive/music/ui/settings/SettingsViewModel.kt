@@ -25,6 +25,7 @@ data class SettingsUiState(
     val favoritesCount: Int = 0,
     val downloadsCount: Int = 0,
     val playlistsCount: Int = 0,
+    val cacheSizeBytes: Long = 0L,
     val appVersion: String = BuildConfig.VERSION_NAME,
     val checkingUpdate: Boolean = false,
     val availableUpdate: UpdateInfo? = null,
@@ -71,6 +72,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 _state.value = _state.value.copy(playlistsCount = list.size)
             }
         }
+        refreshCacheSize()
     }
 
     fun setOfflineMode(enabled: Boolean) {
@@ -93,11 +95,36 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             withContext(Dispatchers.IO) {
                 val app = getApplication<Application>()
                 File(app.cacheDir, "updates").deleteRecursively()
+                File(app.cacheDir, "image_cache").deleteRecursively()
                 File(app.filesDir, "lyrics").deleteRecursively()
                 File(app.filesDir, "covers").deleteRecursively()
             }
+            refreshCacheSize()
             _state.value = _state.value.copy(statusMessage = "Кэш обложек и текстов очищен")
         }
+    }
+
+    fun dismissStatusMessage() {
+        _state.value = _state.value.copy(statusMessage = null)
+    }
+
+    private fun refreshCacheSize() {
+        viewModelScope.launch {
+            val bytes = withContext(Dispatchers.IO) {
+                val app = getApplication<Application>()
+                dirSize(File(app.cacheDir, "updates")) +
+                    dirSize(File(app.cacheDir, "image_cache")) +
+                    dirSize(File(app.filesDir, "lyrics")) +
+                    dirSize(File(app.filesDir, "covers"))
+            }
+            _state.value = _state.value.copy(cacheSizeBytes = bytes)
+        }
+    }
+
+    private fun dirSize(file: File): Long {
+        if (!file.exists()) return 0L
+        if (file.isFile) return file.length()
+        return file.listFiles()?.sumOf { dirSize(it) } ?: 0L
     }
 
     fun checkForUpdates() {

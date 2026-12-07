@@ -90,7 +90,7 @@ fun SearchScreen(
                 .padding(horizontal = 16.dp),
             placeholder = {
                 Text(
-                    text = "Треки, артисты, альбомы или ссылка",
+                    text = "Поиск...",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             },
