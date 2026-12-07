@@ -19,9 +19,9 @@ class TrackRankerTest {
         album = null,
         durationMs = durationMs,
         artworkUri = null,
-        streamUrl = "https://example.com/$id.m4a",
+        playbackUri = "https://example.com/$id.m4a",
         sourceId = sourceId,
-        sourceTitle = sourceId,
+        sourceName = sourceId,
     )
 
     @Test

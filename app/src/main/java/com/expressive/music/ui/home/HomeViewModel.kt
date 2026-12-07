@@ -67,6 +67,7 @@ enum class WaveMood(
 
 data class HomeState(
     val loading: Boolean = true,
+    val offlineMode: Boolean = false,
     val waveMood: WaveMood = WaveMood.DEFAULT,
     val waveLoading: Boolean = false,
     val waveTracks: List<Track> = emptyList(),
@@ -87,7 +88,18 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     val state: StateFlow<HomeState> = _state.asStateFlow()
 
     init {
+        viewModelScope.launch {
+            container.preferences.offlineMode.collect { offline ->
+                _state.value = _state.value.copy(offlineMode = offline)
+            }
+        }
         refresh()
+    }
+
+    fun toggleOfflineMode() {
+        viewModelScope.launch {
+            container.preferences.setOfflineMode(!_state.value.offlineMode)
+        }
     }
 
     fun refresh() {
@@ -137,6 +149,16 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val tracks = runCatching {
                 withContext(Dispatchers.IO) {
                     val current = _state.value
+                    val localPool = buildList {
+                        addAll(current.favorites.filter { it.isLocal })
+                        addAll(current.recent.filter { it.isLocal })
+                        addAll(container.localSource.all(60))
+                    }.distinctBy { it.id }.shuffled()
+
+                    if (current.offlineMode) {
+                        return@withContext localPool
+                    }
+
                     val seedArtist = current.favorites.firstOrNull()?.artist
                         ?: current.recent.firstOrNull()?.artist
                         ?: current.lastPlayed?.artist
@@ -166,16 +188,15 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         emptyList()
                     }
 
-                    val pool = buildList {
+                    buildList {
                         if (mood != WaveMood.DISCOVERY) {
                             addAll(current.favorites.shuffled().take(8))
                             addAll(current.recent.shuffled().take(6))
+                            addAll(localPool.take(6))
                         }
                         addAll(online)
                         addAll(archive)
                     }.distinctBy { it.id }.shuffled()
-
-                    pool
                 }
             }.getOrDefault(emptyList())
 

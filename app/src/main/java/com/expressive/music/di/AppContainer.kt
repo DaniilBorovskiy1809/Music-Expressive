@@ -9,6 +9,7 @@ import com.expressive.music.data.repo.LibraryRepository
 import com.expressive.music.data.repo.PreferencesRepository
 import com.expressive.music.data.repo.SearchHistoryRepository
 import com.expressive.music.data.source.ArchiveSource
+import com.expressive.music.data.source.CrossPlatformSource
 import com.expressive.music.data.source.FeedSource
 import com.expressive.music.data.source.ITunesSource
 import com.expressive.music.data.source.LocalSource
@@ -32,11 +33,14 @@ class AppContainer(context: Context) {
 
     val ytMusicSource: YouTubeMusicSource = YouTubeMusicSource()
 
+    val crossPlatformSource: CrossPlatformSource = CrossPlatformSource(ytMusicSource)
+
     val itunesSource: ITunesSource = ITunesSource()
 
     val archiveSource: ArchiveSource = ArchiveSource()
 
     val sources: List<MusicSource> = listOf(
+        crossPlatformSource,
         ytMusicSource,
         localSource,
         WebPageSource(),

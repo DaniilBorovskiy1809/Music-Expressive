@@ -92,10 +92,11 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
         _state.value = _state.value.copy(loading = true, error = null, isUrlMode = looksLikeUrl(query))
         viewModelScope.launch { container.history.push(query) }
 
-        val filter = _state.value.sourceFilter
+        val offline = container.preferences.isOfflineMode()
+        val filter = if (offline) "local" else _state.value.sourceFilter
         val result = withContext(Dispatchers.IO) {
             runCatching {
-                if (looksLikeUrl(query)) {
+                if (!offline && looksLikeUrl(query)) {
                     container.registry.resolveUrl(query)
                 } else {
                     container.registry.search(query, sourceId = filter, limit = 25)

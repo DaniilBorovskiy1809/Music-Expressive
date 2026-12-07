@@ -1,5 +1,9 @@
 package com.expressive.music.ui.player
 
+import android.annotation.SuppressLint
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -26,7 +30,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.OndemandVideo
+import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GraphicEq
@@ -62,6 +69,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.expressive.music.data.model.Track
@@ -73,7 +81,7 @@ import com.expressive.music.ui.theme.ScreenBackground
 import com.expressive.music.ui.theme.TextSecondary
 import com.expressive.music.util.formatDuration
 
-private enum class PlayerTab { ARTWORK, LYRICS, QUEUE }
+private enum class PlayerTab { ARTWORK, LYRICS, CLIP, QUEUE }
 
 @Composable
 fun PlayerScreen(
@@ -83,14 +91,25 @@ fun PlayerScreen(
 ) {
     val state by viewModel.playerState.collectAsStateWithLifecycle()
     val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
+    val clipState by viewModel.clipState.collectAsStateWithLifecycle()
     val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
     val downloadedIds by viewModel.downloadedIds.collectAsStateWithLifecycle()
     val track = state.current
 
     var tab by remember { mutableStateOf(PlayerTab.ARTWORK) }
+    var fullScreenLyrics by remember { mutableStateOf(false) }
     var seekPosition by remember { mutableStateOf<Float?>(null) }
 
-    LaunchedEffect(state.current?.id) { tab = PlayerTab.ARTWORK }
+    LaunchedEffect(state.current?.id) {
+        tab = PlayerTab.ARTWORK
+        fullScreenLyrics = false
+    }
+    LaunchedEffect(tab, state.current?.id) {
+        if (tab == PlayerTab.CLIP && state.current != null) {
+            viewModel.loadClip()
+            if (state.isPlaying) viewModel.controller.togglePlayPause()
+        }
+    }
 
     Column(
         modifier = modifier
@@ -186,9 +205,18 @@ fun PlayerScreen(
                     trackId = track.id,
                     lyricsState = lyricsState,
                     positionMs = state.positionMs,
+                    fullScreen = fullScreenLyrics,
+                    isPlaying = state.isPlaying,
+                    onToggleFullScreen = { fullScreenLyrics = !fullScreenLyrics },
+                    onTogglePlayPause = { viewModel.controller.togglePlayPause() },
                     onSeek = { viewModel.controller.seekTo(it) },
                     onRetry = { viewModel.loadLyrics(force = true) },
                     onSave = { viewModel.saveLyricsLocally() },
+                )
+
+                PlayerTab.CLIP -> YouTubeClipPanel(
+                    clipState = clipState,
+                    onRetry = { viewModel.loadClip(force = true) },
                 )
 
                 PlayerTab.QUEUE -> QueuePanel(
@@ -199,8 +227,8 @@ fun PlayerScreen(
             }
         }
 
-        // нижняя панель управления
-        Column(
+        // нижняя панель управления (скрывается в полноэкранном режиме текста)
+        if (!fullScreenLyrics || tab != PlayerTab.LYRICS) Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 8.dp),
@@ -334,6 +362,15 @@ fun PlayerScreen(
                     onClick = { tab = PlayerTab.LYRICS },
                 )
                 PlayerTabButton(
+                    icon = Icons.Default.OndemandVideo,
+                    label = "Клип",
+                    selected = tab == PlayerTab.CLIP,
+                    onClick = {
+                        fullScreenLyrics = false
+                        tab = PlayerTab.CLIP
+                    },
+                )
+                PlayerTabButton(
                     icon = Icons.Default.QueueMusic,
                     label = "Очередь",
                     selected = tab == PlayerTab.QUEUE,
@@ -423,6 +460,10 @@ private fun LyricsPanel(
     trackId: String,
     lyricsState: LyricsUiState,
     positionMs: Long,
+    fullScreen: Boolean,
+    isPlaying: Boolean,
+    onToggleFullScreen: () -> Unit,
+    onTogglePlayPause: () -> Unit,
     onSeek: (Long) -> Unit,
     onRetry: () -> Unit,
     onSave: () -> Unit,
@@ -581,6 +622,125 @@ private fun LyricsPanel(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        // Кнопка полноэкранного режима текста на весь экран телефона
+        IconButton(
+            onClick = onToggleFullScreen,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(10.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.28f)),
+        ) {
+            Icon(
+                imageVector = if (fullScreen) Icons.Default.CloseFullscreen else Icons.Default.OpenInFull,
+                contentDescription = if (fullScreen) "Свернуть текст" else "На весь экран",
+                tint = Color.White,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+
+        // Плавающая кнопка Play/Pause в полноэкранном режиме текста
+        if (fullScreen) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(18.dp)
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .clickable(onClick = onTogglePlayPause),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    contentDescription = if (isPlaying) "Пауза" else "Играть",
+                    tint = Color.Black,
+                    modifier = Modifier.size(30.dp),
+                )
+            }
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun YouTubeClipPanel(
+    clipState: ClipUiState,
+    onRetry: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 6.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(Color(0xFF0E1016)),
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            clipState.loading -> {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator(color = Accent)
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text("Ищем официальный клип на YouTube…", color = TextSecondary)
+                }
+            }
+
+            clipState.videoId != null -> {
+                val videoId = clipState.videoId
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { context ->
+                        WebView(context).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.mediaPlaybackRequiresUserGesture = false
+                            webChromeClient = WebChromeClient()
+                            webViewClient = WebViewClient()
+                            setBackgroundColor(android.graphics.Color.BLACK)
+                            loadUrl("https://www.youtube-nocookie.com/embed/$videoId?autoplay=1&rel=0&playsinline=1")
+                        }
+                    },
+                    update = { webView ->
+                        val target = "https://www.youtube-nocookie.com/embed/$videoId?autoplay=1&rel=0&playsinline=1"
+                        if (webView.url != target) {
+                            webView.loadUrl(target)
+                        }
+                    },
+                )
+            }
+
+            else -> {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.OndemandVideo,
+                        contentDescription = null,
+                        tint = Accent,
+                        modifier = Modifier.size(44.dp),
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = clipState.error ?: "Клип не найден",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = "Искать снова",
+                        color = Color.Black,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Accent)
+                            .clickable(onClick = onRetry)
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                    )
                 }
             }
         }

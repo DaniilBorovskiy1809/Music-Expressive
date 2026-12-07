@@ -141,11 +141,9 @@ class YouTubeMusicSource : MusicSource {
             album = null,
             durationMs = durationMs,
             artworkUri = artwork,
-            streamUrl = streamUrl,
+            playbackUri = streamUrl,
             sourceId = id,
-            sourceTitle = title,
-            pageUrl = "https://music.youtube.com/watch?v=$videoId",
-            mimeType = mime ?: "audio/mp4",
+            sourceName = this.title,
         )
     }
 
@@ -220,12 +218,55 @@ class YouTubeMusicSource : MusicSource {
             album = null,
             durationMs = durationMs,
             artworkUri = artwork,
-            streamUrl = streamUrl,
+            playbackUri = streamUrl,
             sourceId = id,
-            sourceTitle = title,
-            pageUrl = "https://music.youtube.com/watch?v=$videoId",
-            mimeType = mime ?: "audio/mp4",
+            sourceName = this.title,
         )
+    }
+
+    /** Ищет официальный видеоклип на YouTube для вкладки «Клип» в плеере. */
+    suspend fun findVideoClipId(artist: String, title: String): String? {
+        val query = "$artist $title official music video".trim()
+        if (query.isBlank()) return null
+
+        for (mirror in pipedMirrors) {
+            val url = "$mirror/search".toHttpUrlOrNull()
+                ?.newBuilder()
+                ?.addQueryParameter("q", query)
+                ?.addQueryParameter("filter", "videos")
+                ?.build()
+                ?.toString()
+                ?: continue
+            val videoId = runCatching {
+                val body = Http.bodyString(url)
+                val root = Http.json.parseToJsonElement(body) as? JsonObject ?: return@runCatching null
+                val items = root["items"] as? JsonArray ?: return@runCatching null
+                items.filterIsInstance<JsonObject>()
+                    .firstNotNullOfOrNull { item ->
+                        item.str("url")?.let { videoIdRegex.find(it)?.groupValues?.getOrNull(1) }
+                    }
+            }.getOrNull()
+            if (videoId != null) return videoId
+        }
+
+        for (mirror in invidiousMirrors) {
+            val url = "$mirror/api/v1/search".toHttpUrlOrNull()
+                ?.newBuilder()
+                ?.addQueryParameter("q", query)
+                ?.addQueryParameter("type", "video")
+                ?.build()
+                ?.toString()
+                ?: continue
+            val videoId = runCatching {
+                val body = Http.bodyString(url)
+                val items = Http.json.parseToJsonElement(body) as? JsonArray ?: return@runCatching null
+                items.filterIsInstance<JsonObject>()
+                    .firstNotNullOfOrNull { it.str("videoId")?.takeIf { id -> id.length == 11 } }
+            }.getOrNull()
+            if (videoId != null) return videoId
+        }
+
+        return null
     }
 
     private fun cleanArtist(raw: String): String = raw
