@@ -14,6 +14,7 @@ import com.expressive.music.data.source.CrossPlatformSource
 import com.expressive.music.data.source.FeedSource
 import com.expressive.music.data.source.ITunesSource
 import com.expressive.music.data.source.LocalSource
+import com.expressive.music.data.source.MonochromeTidalSource
 import com.expressive.music.data.source.MusicSource
 import com.expressive.music.data.source.SoundCloudSource
 import com.expressive.music.data.source.SourceRegistry
@@ -44,6 +45,7 @@ class AppContainer(context: Context) {
     val archiveSource: ArchiveSource = ArchiveSource()
 
     val sources: List<MusicSource> = listOf(
+        MonochromeTidalSource(),
         ytMusicSource,
         SoundCloudSource(),
         AudiusSource(),

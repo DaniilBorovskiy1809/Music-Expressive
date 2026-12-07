@@ -52,6 +52,7 @@ object TrackRanker {
 
         // Приоритет источников
         points += when (track.sourceId) {
+            "monochrome" -> 28
             "local" -> 25
             "ytmusic" -> 22
             "soundcloud" -> 18

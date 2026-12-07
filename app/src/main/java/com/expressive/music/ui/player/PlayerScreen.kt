@@ -6,6 +6,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -73,6 +74,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -88,6 +90,10 @@ import com.expressive.music.ui.theme.ScreenBackground
 import com.expressive.music.ui.theme.TextSecondary
 import com.expressive.music.ui.theme.rememberArtworkGradient
 import com.expressive.music.util.formatDuration
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
 
 private enum class PlayerTab { ARTWORK, LYRICS, CLIP, QUEUE }
 
@@ -135,39 +141,66 @@ fun PlayerScreen(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2800, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 2600, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse,
         ),
         label = "pulseFactor",
     )
-    val pulse = if (state.isPlaying) pulseRaw else 0.2f
+    // Ритмический бит (~125 BPM): резкий удар + экспоненциальное затухание и дрожание фона
+    val beatPhase by pulseTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 480, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "beatPhase",
+    )
+    val pulse = if (state.isPlaying) pulseRaw else 0.15f
+    val beat = if (state.isPlaying) (1f - beatPhase).pow(3.2f) else 0f
+    val tremorX = if (state.isPlaying) (sin(beatPhase * 6.0 * PI) * 14.0 * beat).toFloat() else 0f
+    val tremorY = if (state.isPlaying) (cos(beatPhase * 4.0 * PI) * 10.0 * beat).toFloat() else 0f
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(ScreenBackground),
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        glowPrimary.copy(alpha = 0.72f),
+                        glowSecondary.copy(alpha = 0.52f),
+                        ScreenBackground,
+                    ),
+                ),
+            ),
     ) {
-        // Пульсирующий динамический градиент из цветов обложки
+        // Динамический фон цвета обложки, который пульсирует и дрожит в такт биту
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val r1 = size.width * (0.78f + 0.16f * pulse)
+            val r1 = size.width * (0.82f + 0.14f * pulse + 0.12f * beat)
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(glowPrimary.copy(alpha = 0.55f + 0.18f * pulse), Color.Transparent),
-                    center = Offset(size.width * 0.5f, size.height * 0.28f),
+                    colors = listOf(
+                        glowPrimary.copy(alpha = (0.55f + 0.15f * pulse + 0.22f * beat).coerceAtMost(0.95f)),
+                        Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.5f + tremorX, size.height * 0.34f + tremorY),
                     radius = r1,
                 ),
                 radius = r1,
-                center = Offset(size.width * 0.5f, size.height * 0.28f),
+                center = Offset(size.width * 0.5f + tremorX, size.height * 0.34f + tremorY),
             )
-            val r2 = size.width * (0.68f + 0.14f * (1f - pulse))
+            val r2 = size.width * (0.72f + 0.12f * (1f - pulse) + 0.10f * beat)
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(glowSecondary.copy(alpha = 0.42f + 0.14f * (1f - pulse)), Color.Transparent),
-                    center = Offset(size.width * 0.22f, size.height * 0.58f),
+                    colors = listOf(
+                        glowSecondary.copy(alpha = (0.45f + 0.14f * (1f - pulse) + 0.18f * beat).coerceAtMost(0.90f)),
+                        Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.25f - tremorX * 0.8f, size.height * 0.68f - tremorY),
                     radius = r2,
                 ),
                 radius = r2,
-                center = Offset(size.width * 0.22f, size.height * 0.58f),
+                center = Offset(size.width * 0.25f - tremorX * 0.8f, size.height * 0.68f - tremorY),
             )
         }
 
@@ -250,9 +283,18 @@ fun PlayerScreen(
                 PlayerTab.ARTWORK -> {
                     Artwork(
                         url = track.artworkUri,
-                        size = 260.dp,
-                        cornerRadius = 18.dp,
-                        modifier = Modifier.align(Alignment.Center),
+                        size = 276.dp,
+                        cornerRadius = 28.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 18.dp)
+                            .graphicsLayer {
+                                val s = 1f + 0.032f * beat
+                                scaleX = s
+                                scaleY = s
+                                translationX = tremorX * 0.18f
+                                translationY = tremorY * 0.18f
+                            },
                     )
                 }
 
@@ -284,11 +326,14 @@ fun PlayerScreen(
             }
         }
 
-        // нижняя панель управления (скрывается в полноэкранном режиме текста)
+        // нижняя панель управления — прижата к низу экрана для удобного управления одной рукой
         if (!fullScreenLyrics || tab != PlayerTab.LYRICS) Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .clip(RoundedCornerShape(28.dp))
+                .background(Color.Black.copy(alpha = 0.34f))
+                .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {

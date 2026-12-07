@@ -50,7 +50,9 @@ object NewPipeBridge {
     }
 
     fun isLazyUri(uri: String): Boolean =
-        uri.startsWith(PREFIX_YTMUSIC) || uri.startsWith(PREFIX_SOUNDCLOUD)
+        uri.startsWith(PREFIX_YTMUSIC) ||
+            uri.startsWith(PREFIX_SOUNDCLOUD) ||
+            uri.startsWith(MonochromeTidalSource.PREFIX)
 
     suspend fun searchYouTubeMusic(query: String, limit: Int = 20): List<Track> = withContext(Dispatchers.IO) {
         ensureInitialized()
@@ -85,6 +87,9 @@ object NewPipeBridge {
 
     suspend fun resolvePlayableUrl(lazyUri: String): String? = withContext(Dispatchers.IO) {
         if (!isLazyUri(lazyUri)) return@withContext lazyUri
+        if (lazyUri.startsWith(MonochromeTidalSource.PREFIX)) {
+            return@withContext MonochromeTidalSource.resolvePlayableUrl(lazyUri)
+        }
 
         val now = System.currentTimeMillis()
         streamUrlCache[lazyUri]?.let { (cachedUrl, ts) ->
