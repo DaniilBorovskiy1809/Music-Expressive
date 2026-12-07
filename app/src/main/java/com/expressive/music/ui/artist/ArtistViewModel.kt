@@ -124,6 +124,8 @@ class ArtistViewModel(application: Application) : AndroidViewModel(application) 
         container.player.playAll(tracks, index, shuffle)
     }
 
+    fun playNext(track: Track) = container.player.playNext(track)
+
     fun addToQueue(track: Track) = container.player.addToQueue(track)
 
     fun toggleFavorite(track: Track) {

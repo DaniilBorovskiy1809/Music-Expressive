@@ -138,6 +138,8 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    val playlists = container.library.playlists()
+
     fun toggleFavorite(track: Track) {
         viewModelScope.launch { container.library.toggleFavorite(track) }
     }
@@ -146,7 +148,20 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { container.downloads.enqueue(track) }
     }
 
+    fun playNext(track: Track) = container.player.playNext(track)
+
     fun addToQueue(track: Track) = container.player.addToQueue(track)
+
+    fun addToPlaylist(playlistId: Long, track: Track) {
+        viewModelScope.launch { container.library.addToPlaylist(playlistId, track) }
+    }
+
+    fun createPlaylistAndAdd(name: String, track: Track) {
+        viewModelScope.launch {
+            val id = container.library.createPlaylist(name)
+            container.library.addToPlaylist(id, track)
+        }
+    }
 
     fun sources() = container.sources
 }

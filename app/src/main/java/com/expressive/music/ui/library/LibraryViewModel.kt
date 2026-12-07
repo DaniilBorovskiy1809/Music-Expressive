@@ -135,6 +135,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun cancelDownload(trackId: String) = container.downloads.cancel(trackId)
 
+    fun playNext(track: Track) = container.player.playNext(track)
+
     fun addToQueue(track: Track) = container.player.addToQueue(track)
 
     fun createPlaylist(name: String, onCreated: (Long) -> Unit) {

@@ -166,7 +166,7 @@ fun ArtistScreen(
                                 }
                                 TrackActionsMenu(
                                     track = track,
-                                    onPlayNext = { viewModel.addToQueue(track) },
+                                    onPlayNext = { viewModel.playNext(track) },
                                     onAddToQueue = { viewModel.addToQueue(track) },
                                     onDownload = if (track.isLocal) null else ({ viewModel.download(track) }),
                                     onToggleFavorite = { viewModel.toggleFavorite(track) },

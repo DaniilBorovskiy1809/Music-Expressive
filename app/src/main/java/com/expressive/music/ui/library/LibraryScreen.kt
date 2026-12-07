@@ -94,6 +94,7 @@ fun LibraryScreen(
 
     var pickedTrack by remember { mutableStateOf<Track?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
+    var pendingDeletePlaylistId by remember { mutableStateOf<Long?>(null) }
 
     LaunchedEffect(initialTab) { viewModel.setTab(initialTab) }
 
@@ -192,7 +193,7 @@ fun LibraryScreen(
                         tracks = state.tracks,
                         favoriteIds = favoriteIds,
                         onPlay = { index -> viewModel.play(state.tracks, index) },
-                        onPlayNext = { track -> viewModel.addToQueue(track) },
+                        onPlayNext = { track -> viewModel.playNext(track) },
                         onQueue = { track -> viewModel.addToQueue(track) },
                         onDownload = { track -> viewModel.download(track) },
                         onFavorite = { track -> viewModel.toggleFavorite(track) },
@@ -268,6 +269,7 @@ fun LibraryScreen(
                                         PlaylistCard(
                                             playlist = playlist,
                                             onClick = { onPlaylistClick(playlist.id) },
+                                            onLongClick = { pendingDeletePlaylistId = playlist.id },
                                         )
                                     }
                                 }
@@ -334,6 +336,15 @@ fun LibraryScreen(
                 showCreateDialog = false
             },
             onDismiss = { showCreateDialog = false },
+        )
+    }
+
+    pendingDeletePlaylistId?.let { id ->
+        ConfirmDialog(
+            title = "Удалить плейлист?",
+            message = "Треки останутся в вашей медиатеке",
+            onConfirm = { viewModel.deletePlaylist(id) },
+            onDismiss = { pendingDeletePlaylistId = null },
         )
     }
 }

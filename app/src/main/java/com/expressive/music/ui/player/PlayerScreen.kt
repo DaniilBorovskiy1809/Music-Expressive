@@ -45,6 +45,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
@@ -55,6 +56,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
@@ -97,6 +99,7 @@ import coil.compose.AsyncImage
 import com.expressive.music.data.model.Track
 import com.expressive.music.ui.components.EmptyState
 import com.expressive.music.ui.components.ExpressivePlayButton
+import com.expressive.music.ui.components.PlaylistPickerDialog
 import com.expressive.music.ui.components.TrackRow
 import com.expressive.music.ui.components.WavyAudioSlider
 import com.expressive.music.ui.theme.ExpressiveCorners
@@ -124,10 +127,12 @@ fun PlayerScreen(
     val clipState by viewModel.clipState.collectAsStateWithLifecycle()
     val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
     val downloadedIds by viewModel.downloadedIds.collectAsStateWithLifecycle()
+    val playlists by viewModel.playlists.collectAsStateWithLifecycle(initialValue = emptyList())
     val track = state.current
 
     var tab by remember { mutableStateOf(PlayerTab.ARTWORK) }
     var fullScreenLyrics by remember { mutableStateOf(false) }
+    var showPlaylistPicker by remember { mutableStateOf(false) }
     var seekFraction by remember { mutableStateOf<Float?>(null) }
 
     LaunchedEffect(state.current?.id) {
@@ -263,6 +268,25 @@ fun PlayerScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                }
+
+                if (track != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .clickable { showPlaylistPicker = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlaylistAdd,
+                            contentDescription = "В плейлист",
+                            tint = Color.White,
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
                 }
 
                 val isDownloaded = track != null && downloadedIds.contains(track.id)
@@ -410,6 +434,7 @@ fun PlayerScreen(
                             currentIndex = state.queueIndex,
                             isPlaying = state.isPlaying,
                             onSelect = { index -> viewModel.controller.playFromQueue(index) },
+                            onRemove = { index -> viewModel.controller.removeFromQueue(index) },
                         )
                     }
                 }
@@ -656,6 +681,21 @@ fun PlayerScreen(
                 }
             }
         }
+    }
+
+    if (showPlaylistPicker && track != null) {
+        PlaylistPickerDialog(
+            playlists = playlists,
+            onPick = { playlistId ->
+                viewModel.addToPlaylist(playlistId, track)
+                showPlaylistPicker = false
+            },
+            onCreate = { name ->
+                viewModel.createPlaylistAndAdd(name, track)
+                showPlaylistPicker = false
+            },
+            onDismiss = { showPlaylistPicker = false },
+        )
     }
 }
 
@@ -1071,6 +1111,7 @@ private fun QueuePanel(
     currentIndex: Int,
     isPlaying: Boolean,
     onSelect: (Int) -> Unit,
+    onRemove: (Int) -> Unit,
 ) {
     Box(
         modifier = Modifier
@@ -1107,6 +1148,18 @@ private fun QueuePanel(
                     isCurrent = index == currentIndex,
                     isPlaying = isPlaying && index == currentIndex,
                     modifier = Modifier.padding(vertical = 2.dp),
+                    trailing = {
+                        if (index != currentIndex) {
+                            IconButton(onClick = { onRemove(index) }) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Убрать из очереди",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    },
                 )
             }
         }

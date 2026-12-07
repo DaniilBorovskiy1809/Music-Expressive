@@ -174,6 +174,33 @@ class PlayerController(context: Context) {
         }
     }
 
+    fun playNext(track: Track) {
+        val c = controller ?: return
+        if (c.mediaItemCount == 0) {
+            playAll(listOf(track))
+            return
+        }
+        val insertIndex = (c.currentMediaItemIndex + 1).coerceIn(0, c.mediaItemCount)
+        scope.launch {
+            val resolved = NewPipeBridge.resolveTrack(track)
+            val safeIndex = insertIndex.coerceIn(0, c.mediaItemCount)
+            c.addMediaItem(safeIndex, TrackCodec.toMediaItem(resolved))
+            sync()
+        }
+    }
+
+    fun removeFromQueue(index: Int) {
+        val c = controller ?: return
+        if (index !in 0 until c.mediaItemCount) return
+        if (index == c.currentMediaItemIndex && c.mediaItemCount == 1) {
+            c.stop()
+            c.clearMediaItems()
+        } else {
+            c.removeMediaItem(index)
+        }
+        sync()
+    }
+
     fun addToQueue(track: Track) {
         val c = controller ?: return
         if (c.mediaItemCount == 0) {

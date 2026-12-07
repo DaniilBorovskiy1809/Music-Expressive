@@ -47,6 +47,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _favoriteIds = MutableStateFlow<Set<String>>(emptySet())
     val favoriteIds: StateFlow<Set<String>> = _favoriteIds.asStateFlow()
 
+    val playlists = container.library.playlists()
+
     private val _downloadedIds = MutableStateFlow<Set<String>>(emptySet())
     val downloadedIds: StateFlow<Set<String>> = _downloadedIds.asStateFlow()
 
@@ -134,4 +136,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun addToQueue(track: Track) = controller.addToQueue(track)
+
+    fun addToPlaylist(playlistId: Long, track: Track) {
+        viewModelScope.launch { container.library.addToPlaylist(playlistId, track) }
+    }
+
+    fun createPlaylistAndAdd(name: String, track: Track) {
+        viewModelScope.launch {
+            val id = container.library.createPlaylist(name)
+            container.library.addToPlaylist(id, track)
+        }
+    }
 }

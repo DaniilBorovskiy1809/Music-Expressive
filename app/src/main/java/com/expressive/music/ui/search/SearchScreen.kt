@@ -2,7 +2,10 @@ package com.expressive.music.ui.search
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.NorthWest
@@ -35,6 +39,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,15 +51,18 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.expressive.music.data.model.Track
+import com.expressive.music.ui.components.Chip
 import com.expressive.music.ui.components.ConnectedButtonGroup
 import com.expressive.music.ui.components.ConnectedGroupItem
 import com.expressive.music.ui.components.EmptyState
+import com.expressive.music.ui.components.PlaylistPickerDialog
 import com.expressive.music.ui.components.SectionHeader
 import com.expressive.music.ui.components.TrackActionsMenu
 import com.expressive.music.ui.components.TrackRow
 import com.expressive.music.ui.theme.ExpressiveCorners
 import com.expressive.music.util.looksLikeUrl
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SearchScreen(
     onPlayAll: (List<Track>, Int) -> Unit,
@@ -61,6 +71,9 @@ fun SearchScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val history by viewModel.history.collectAsStateWithLifecycle()
+    val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
+    val playlists by viewModel.playlists.collectAsStateWithLifecycle(initialValue = emptyList())
+    var pickedTrack by remember { mutableStateOf<Track?>(null) }
 
     LaunchedEffect(Unit) { viewModel.loadFavorites() }
 
@@ -215,11 +228,40 @@ fun SearchScreen(
                         title = "Ссылка не дала результатов",
                         subtitle = "Попробуйте прямой адрес файла, страницу с плеером или .m3u/.m3u8-плейлист",
                     )
+                } else if (state.query.isBlank()) {
+                    val quickTopics = listOf(
+                        "Lo-Fi", "Synthwave", "Phonk", "Кино",
+                        "Deep House", "Indie Rock", "Ambient", "Linkin Park",
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                    ) {
+                        Text(
+                            text = "Быстрый поиск",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            quickTopics.forEach { topic ->
+                                Chip(
+                                    label = topic,
+                                    selected = false,
+                                    onClick = { viewModel.useHistoryItem(topic) },
+                                )
+                            }
+                        }
+                    }
                 } else {
                     EmptyState(
                         icon = Icons.Default.Search,
-                        title = if (state.query.isBlank()) "Найдите любимую музыку" else "Ничего не найдено",
-                        subtitle = "Введите название трека, артиста или вставьте ссылку на страницу с музыкой",
+                        title = "Ничего не найдено",
+                        subtitle = "Попробуйте другой запрос или вставьте ссылку на страницу с музыкой",
                     )
                 }
             }
@@ -247,6 +289,15 @@ fun SearchScreen(
                                 else track.displayArtist,
                                 trailing = {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (favoriteIds.contains(track.id)) {
+                                            Icon(
+                                                imageVector = Icons.Default.Favorite,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                        }
                                         if (!track.isLocal) {
                                             IconButton(onClick = { viewModel.download(track) }) {
                                                 Icon(
@@ -259,10 +310,11 @@ fun SearchScreen(
                                         }
                                         TrackActionsMenu(
                                             track = track,
-                                            onPlayNext = { viewModel.addToQueue(track) },
+                                            onPlayNext = { viewModel.playNext(track) },
                                             onAddToQueue = { viewModel.addToQueue(track) },
                                             onDownload = if (track.isLocal) null else ({ viewModel.download(track) }),
                                             onToggleFavorite = { viewModel.toggleFavorite(track) },
+                                            onAddToPlaylist = { pickedTrack = track },
                                         )
                                     }
                                 },
@@ -272,5 +324,20 @@ fun SearchScreen(
                 }
             }
         }
+    }
+
+    pickedTrack?.let { track ->
+        PlaylistPickerDialog(
+            playlists = playlists,
+            onPick = { playlistId ->
+                viewModel.addToPlaylist(playlistId, track)
+                pickedTrack = null
+            },
+            onCreate = { name ->
+                viewModel.createPlaylistAndAdd(name, track)
+                pickedTrack = null
+            },
+            onDismiss = { pickedTrack = null },
+        )
     }
 }

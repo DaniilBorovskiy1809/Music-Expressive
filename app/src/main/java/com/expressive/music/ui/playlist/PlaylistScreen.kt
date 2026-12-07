@@ -200,7 +200,7 @@ fun PlaylistScreen(
                         trailing = {
                             TrackActionsMenu(
                                 track = track,
-                                onPlayNext = { container?.player?.addToQueue(track) },
+                                onPlayNext = { container?.player?.playNext(track) },
                                 onAddToQueue = { container?.player?.addToQueue(track) },
                                 onDownload = if (track.isLocal) null else {
                                     { scope.launch { container?.downloads?.enqueue(track) } }
