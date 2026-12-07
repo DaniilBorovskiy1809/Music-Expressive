@@ -100,40 +100,44 @@ class LocalSource(
     /** Альбомы и артисты считаются по трекам — так корректно на всех версиях Android. */
     suspend fun library(limit: Int = 5000): List<Track> = all(limit)
 
-    fun albumsOf(tracks: List<Track>): List<Album> =
-        tracks.filter { !it.album.isNullOrBlank() }
-            .groupBy { track ->
-                track.albumKey ?: syntheticAlbumKey(track.album.orEmpty(), track.artist)
-            }
-            .map { (key, items) ->
-                val first = items.first()
-                Album(
-                    key = key,
-                    title = first.album.orEmpty(),
-                    artist = items.map { it.artist }.firstOrNull { it.isNotBlank() } ?: "—",
-                    artworkUri = items.firstNotNullOfOrNull { it.artworkUri },
-                    trackCount = items.size,
-                    year = items.firstNotNullOfOrNull { it.year?.toIntOrNull() },
-                    sourceId = first.sourceId,
-                )
-            }
-            .sortedBy { it.title.lowercase() }
+    fun albumsOf(tracks: List<Track>): List<Album> = buildAlbums(tracks)
 
-    fun artistsOf(tracks: List<Track>): List<Artist> =
-        tracks.filter { it.artist.isNotBlank() && it.artist != "<unknown>" }
-            .groupBy { TrackKeys.normalize(it.artist) }
-            .map { (_, items) ->
-                Artist(
-                    name = items.first().artist,
-                    trackCount = items.size,
-                    artworkUri = items.firstNotNullOfOrNull { it.artworkUri },
-                )
-            }
-            .sortedBy { it.name.lowercase() }
+    fun artistsOf(tracks: List<Track>): List<Artist> = buildArtists(tracks)
 
     companion object {
         fun syntheticAlbumKey(album: String, artist: String): String =
             "album:${TrackKeys.normalize(album)}::${TrackKeys.normalize(artist)}"
+
+        fun buildAlbums(tracks: List<Track>): List<Album> =
+            tracks.filter { !it.album.isNullOrBlank() }
+                .groupBy { track ->
+                    track.albumKey ?: syntheticAlbumKey(track.album.orEmpty(), track.artist)
+                }
+                .map { (key, items) ->
+                    val first = items.first()
+                    Album(
+                        key = key,
+                        title = first.album.orEmpty(),
+                        artist = items.map { it.artist }.firstOrNull { it.isNotBlank() } ?: "—",
+                        artworkUri = items.firstNotNullOfOrNull { it.artworkUri },
+                        trackCount = items.size,
+                        year = items.firstNotNullOfOrNull { it.year?.toIntOrNull() },
+                        sourceId = first.sourceId,
+                    )
+                }
+                .sortedBy { it.title.lowercase() }
+
+        fun buildArtists(tracks: List<Track>): List<Artist> =
+            tracks.filter { it.artist.isNotBlank() && it.artist != "<unknown>" }
+                .groupBy { TrackKeys.normalize(it.artist) }
+                .map { (_, items) ->
+                    Artist(
+                        name = items.first().artist,
+                        trackCount = items.size,
+                        artworkUri = items.firstNotNullOfOrNull { it.artworkUri },
+                    )
+                }
+                .sortedBy { it.name.lowercase() }
     }
 
     // ------------------------------------------------------------------ query

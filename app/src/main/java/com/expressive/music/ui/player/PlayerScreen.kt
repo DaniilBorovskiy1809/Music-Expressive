@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -12,9 +13,15 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -65,6 +72,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -76,6 +84,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -287,7 +296,7 @@ fun PlayerScreen(
                 return@Column
             }
 
-            // Center showcase area (Artwork / Lyrics / Clip / Queue)
+            // Center showcase area (Artwork / Lyrics / Clip / Queue) with smooth M3 Expressive transitions
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -295,65 +304,113 @@ fun PlayerScreen(
                     .padding(horizontal = 16.dp, vertical = 4.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                when (tab) {
-                    PlayerTab.ARTWORK -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(0.84f)
-                                .sizeIn(maxWidth = 316.dp, maxHeight = 316.dp)
-                                .aspectRatio(1f)
-                                .graphicsLayer {
-                                    scaleX = artworkScale
-                                    scaleY = artworkScale
+                AnimatedContent(
+                    targetState = tab,
+                    transitionSpec = {
+                        (fadeIn(tween(ExpressiveMotion.DurationMedium1, easing = ExpressiveMotion.EmphasizedDecelerate)) +
+                            scaleIn(initialScale = 0.96f, animationSpec = ExpressiveMotion.defaultSpatial()))
+                            .togetherWith(fadeOut(tween(ExpressiveMotion.DurationShort3)))
+                    },
+                    label = "playerTabTransition",
+                ) { currentTab ->
+                    when (currentTab) {
+                        PlayerTab.ARTWORK -> {
+                            var dragOffset by remember(track.id) { mutableFloatStateOf(0f) }
+                            val animatedDrag by animateFloatAsState(
+                                targetValue = dragOffset,
+                                animationSpec = ExpressiveMotion.fastSpatial(),
+                                label = "artworkSwipeDrag",
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .pointerInput(track.id) {
+                                        detectHorizontalDragGestures(
+                                            onDragEnd = {
+                                                if (dragOffset < -90f) {
+                                                    viewModel.controller.next()
+                                                } else if (dragOffset > 90f) {
+                                                    viewModel.controller.previous()
+                                                }
+                                                dragOffset = 0f
+                                            },
+                                            onDragCancel = { dragOffset = 0f },
+                                            onHorizontalDrag = { _, dragAmount ->
+                                                dragOffset = (dragOffset + dragAmount).coerceIn(-180f, 180f)
+                                            },
+                                        )
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                AnimatedContent(
+                                    targetState = track.artworkUri,
+                                    transitionSpec = {
+                                        fadeIn(tween(ExpressiveMotion.DurationMedium2))
+                                            .togetherWith(fadeOut(tween(ExpressiveMotion.DurationShort4)))
+                                    },
+                                    label = "artworkCrossfade",
+                                ) { artUrl ->
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(0.84f)
+                                            .sizeIn(maxWidth = 316.dp, maxHeight = 316.dp)
+                                            .aspectRatio(1f)
+                                            .graphicsLayer {
+                                                scaleX = artworkScale
+                                                scaleY = artworkScale
+                                                translationX = animatedDrag * 0.4f
+                                            }
+                                            .clip(RoundedCornerShape(ExpressiveCorners.ExtraLarge))
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (artUrl.isNullOrBlank()) {
+                                            Icon(
+                                                imageVector = Icons.Default.MusicNote,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(72.dp),
+                                            )
+                                        } else {
+                                            AsyncImage(
+                                                model = artUrl,
+                                                contentDescription = track.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        }
+                                    }
                                 }
-                                .clip(RoundedCornerShape(ExpressiveCorners.ExtraLarge))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (track.artworkUri.isNullOrBlank()) {
-                                Icon(
-                                    imageVector = Icons.Default.MusicNote,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(72.dp),
-                                )
-                            } else {
-                                AsyncImage(
-                                    model = track.artworkUri,
-                                    contentDescription = track.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
                             }
                         }
+
+                        PlayerTab.LYRICS -> LyricsPanel(
+                            primaryColor = glowPrimary,
+                            secondaryColor = glowSecondary,
+                            ambient = ambient,
+                            lyricsState = lyricsState,
+                            positionMs = state.positionMs,
+                            fullScreen = fullScreenLyrics,
+                            isPlaying = state.isPlaying,
+                            onToggleFullScreen = { fullScreenLyrics = !fullScreenLyrics },
+                            onTogglePlayPause = { viewModel.controller.togglePlayPause() },
+                            onSeek = { viewModel.controller.seekTo(it) },
+                            onRetry = { viewModel.loadLyrics(force = true) },
+                            onSave = { viewModel.saveLyricsLocally() },
+                        )
+
+                        PlayerTab.CLIP -> YouTubeClipPanel(
+                            clipState = clipState,
+                            onRetry = { viewModel.loadClip(force = true) },
+                        )
+
+                        PlayerTab.QUEUE -> QueuePanel(
+                            queue = state.queue,
+                            currentIndex = state.queueIndex,
+                            isPlaying = state.isPlaying,
+                            onSelect = { index -> viewModel.controller.playFromQueue(index) },
+                        )
                     }
-
-                    PlayerTab.LYRICS -> LyricsPanel(
-                        primaryColor = glowPrimary,
-                        secondaryColor = glowSecondary,
-                        ambient = ambient,
-                        lyricsState = lyricsState,
-                        positionMs = state.positionMs,
-                        fullScreen = fullScreenLyrics,
-                        isPlaying = state.isPlaying,
-                        onToggleFullScreen = { fullScreenLyrics = !fullScreenLyrics },
-                        onTogglePlayPause = { viewModel.controller.togglePlayPause() },
-                        onSeek = { viewModel.controller.seekTo(it) },
-                        onRetry = { viewModel.loadLyrics(force = true) },
-                        onSave = { viewModel.saveLyricsLocally() },
-                    )
-
-                    PlayerTab.CLIP -> YouTubeClipPanel(
-                        clipState = clipState,
-                        onRetry = { viewModel.loadClip(force = true) },
-                    )
-
-                    PlayerTab.QUEUE -> QueuePanel(
-                        queue = state.queue,
-                        currentIndex = state.queueIndex,
-                        isPlaying = state.isPlaying,
-                        onSelect = { index -> viewModel.controller.playFromQueue(index) },
-                    )
                 }
             }
 
@@ -376,7 +433,7 @@ fun PlayerScreen(
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color.White,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.basicMarquee(),
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
@@ -1029,6 +1086,14 @@ private fun QueuePanel(
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
+            item {
+                Text(
+                    text = "Очередь · ${queue.size} трек(ов)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
             itemsIndexed(queue, key = { index, track -> "$index-${track.id}" }) { index, track ->
                 TrackRow(
                     track = track,

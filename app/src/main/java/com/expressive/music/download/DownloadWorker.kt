@@ -284,36 +284,6 @@ class DownloadWorker(
         }
     }
 
-    private fun sanitizeName(title: String): String =
-        title.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().take(80).ifBlank { "track" }
-
-    private fun extensionFor(resolvedUrl: String, mime: String?): String {
-        val byMime = when (mime) {
-            "audio/mpeg", "audio/mp3" -> "mp3"
-            "audio/mp4", "audio/aac", "audio/x-m4a", "video/mp4" -> "m4a"
-            "audio/ogg", "application/ogg", "audio/opus" -> "ogg"
-            "audio/flac", "audio/x-flac" -> "flac"
-            "audio/wav", "audio/x-wav" -> "wav"
-            "audio/webm", "video/webm" -> "webm"
-            else -> null
-        }
-        if (byMime != null) return byMime
-
-        val fromUrl = resolvedUrl.substringBefore('?').substringAfterLast('.', "").lowercase()
-        if (fromUrl in setOf("mp3", "m4a", "aac", "ogg", "opus", "flac", "wav", "webm")) return fromUrl
-        return "m4a"
-    }
-
-    private fun guessMime(extension: String): String = when (extension) {
-        "mp3" -> "audio/mpeg"
-        "m4a", "aac", "mp4" -> "audio/mp4"
-        "ogg", "oga", "opus" -> "audio/ogg"
-        "flac" -> "audio/flac"
-        "wav" -> "audio/wav"
-        "webm" -> "audio/webm"
-        else -> "audio/mp4"
-    }
-
     companion object {
         const val KEY_TRACK_ID = "track_id"
         const val KEY_URL = "url"
@@ -328,5 +298,35 @@ class DownloadWorker(
         const val KEY_SOURCE_NAME = "source_name"
         const val KEY_PROGRESS = "progress"
         const val KEY_TOTAL = "total"
+
+        internal fun sanitizeName(title: String): String =
+            title.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().take(80).ifBlank { "track" }
+
+        internal fun extensionFor(resolvedUrl: String, mime: String?): String {
+            val byMime = when (mime) {
+                "audio/mpeg", "audio/mp3" -> "mp3"
+                "audio/mp4", "audio/aac", "audio/x-m4a", "video/mp4" -> "m4a"
+                "audio/ogg", "application/ogg", "audio/opus" -> "ogg"
+                "audio/flac", "audio/x-flac" -> "flac"
+                "audio/wav", "audio/x-wav" -> "wav"
+                "audio/webm", "video/webm" -> "webm"
+                else -> null
+            }
+            if (byMime != null) return byMime
+
+            val fromUrl = resolvedUrl.substringBefore('?').substringAfterLast('.', "").lowercase()
+            if (fromUrl in setOf("mp3", "m4a", "aac", "ogg", "opus", "flac", "wav", "webm")) return fromUrl
+            return "m4a"
+        }
+
+        internal fun guessMime(extension: String): String = when (extension) {
+            "mp3" -> "audio/mpeg"
+            "m4a", "aac", "mp4" -> "audio/mp4"
+            "ogg", "oga", "opus" -> "audio/ogg"
+            "flac" -> "audio/flac"
+            "wav" -> "audio/wav"
+            "webm" -> "audio/webm"
+            else -> "audio/mp4"
+        }
     }
 }
