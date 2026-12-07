@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Search
@@ -43,6 +44,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.expressive.music.ui.components.Chip
 import com.expressive.music.ui.components.EmptyState
 import com.expressive.music.ui.components.SectionHeader
+import com.expressive.music.ui.components.TrackActionsMenu
 import com.expressive.music.ui.components.TrackRow
 import com.expressive.music.ui.theme.TextSecondary
 import com.expressive.music.util.looksLikeUrl
@@ -202,6 +204,27 @@ fun SearchScreen(
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                                 subtitle = if (track.album != null) "${track.displayArtist} · ${track.displayAlbum}"
                                 else track.displayArtist,
+                                trailing = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (!track.isLocal) {
+                                            IconButton(onClick = { viewModel.download(track) }) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Download,
+                                                    contentDescription = "Скачать",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            }
+                                        }
+                                        TrackActionsMenu(
+                                            track = track,
+                                            onPlayNext = { viewModel.addToQueue(track) },
+                                            onAddToQueue = { viewModel.addToQueue(track) },
+                                            onDownload = if (track.isLocal) null else ({ viewModel.download(track) }),
+                                            onToggleFavorite = { viewModel.toggleFavorite(track) },
+                                        )
+                                    }
+                                },
                             )
                         }
                     }

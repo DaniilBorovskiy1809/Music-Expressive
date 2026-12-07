@@ -15,6 +15,7 @@ import com.expressive.music.data.source.LocalSource
 import com.expressive.music.data.source.MusicSource
 import com.expressive.music.data.source.SourceRegistry
 import com.expressive.music.data.source.WebPageSource
+import com.expressive.music.data.source.YouTubeMusicSource
 import com.expressive.music.playback.PlayerController
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -29,11 +30,14 @@ class AppContainer(context: Context) {
 
     val localSource: LocalSource = LocalSource(appContext)
 
+    val ytMusicSource: YouTubeMusicSource = YouTubeMusicSource()
+
     val itunesSource: ITunesSource = ITunesSource()
 
     val archiveSource: ArchiveSource = ArchiveSource()
 
     val sources: List<MusicSource> = listOf(
+        ytMusicSource,
         localSource,
         WebPageSource(),
         archiveSource,

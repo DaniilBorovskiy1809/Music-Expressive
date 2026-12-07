@@ -147,9 +147,17 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         mood.query
                     }
 
-                    val online = runCatching {
-                        container.itunesSource.search(onlineQuery, limit = 18)
+                    val ytTracks = runCatching {
+                        container.ytMusicSource.search(onlineQuery, limit = 10)
                     }.getOrDefault(emptyList())
+
+                    val online = if (ytTracks.size >= 5) {
+                        ytTracks
+                    } else {
+                        ytTracks + runCatching {
+                            container.itunesSource.search(onlineQuery, limit = 14)
+                        }.getOrDefault(emptyList())
+                    }
 
                     val archive = if (online.size < 8) {
                         runCatching { container.archiveSource.search(mood.query, limit = 10) }
