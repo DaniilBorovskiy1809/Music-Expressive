@@ -7,6 +7,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.expressive.music.data.model.Track
+import com.expressive.music.data.source.NewPipeBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -103,15 +104,49 @@ class PlayerController(context: Context) {
 
     // ------------------------------------------------------------ public API
 
+    private var playResolveJob: Job? = null
+
     fun playAll(tracks: List<Track>, startIndex: Int = 0, shuffle: Boolean = false) {
         val c = controller ?: return
         if (tracks.isEmpty()) return
         val index = startIndex.coerceIn(0, tracks.lastIndex)
-        c.shuffleModeEnabled = shuffle
-        c.setMediaItems(tracks.map(TrackCodec::toMediaItem), index, 0L)
-        c.prepare()
-        c.play()
-        _state.update { it.copy(error = null) }
+        val needsResolve = tracks.any { NewPipeBridge.isLazyUri(it.playbackUri) }
+        if (!needsResolve) {
+            c.shuffleModeEnabled = shuffle
+            c.setMediaItems(tracks.map(TrackCodec::toMediaItem), index, 0L)
+            c.prepare()
+            c.play()
+            _state.update { it.copy(error = null) }
+            return
+        }
+
+        // Мгновенно показываем выбранный трек в UI и асинхронно получаем прямой аудиопоток
+        playResolveJob?.cancel()
+        _state.update { it.copy(current = tracks[index], queue = tracks, queueIndex = index, error = null) }
+        playResolveJob = scope.launch {
+            val primary = NewPipeBridge.resolveTrack(tracks[index])
+            if (NewPipeBridge.isLazyUri(primary.playbackUri)) {
+                _state.update { it.copy(error = "Не удалось получить аудиопоток трека") }
+                return@launch
+            }
+            val updated = tracks.toMutableList()
+            updated[index] = primary
+            c.shuffleModeEnabled = shuffle
+            c.setMediaItems(updated.map(TrackCodec::toMediaItem), index, 0L)
+            c.prepare()
+            c.play()
+
+            // Фоново подгружаем потоки для следующих треков очереди
+            for (i in updated.indices) {
+                if (i == index) continue
+                val t = updated[i]
+                if (!NewPipeBridge.isLazyUri(t.playbackUri)) continue
+                val resolved = NewPipeBridge.resolveTrack(t)
+                if (!NewPipeBridge.isLazyUri(resolved.playbackUri) && i < c.mediaItemCount) {
+                    c.replaceMediaItem(i, TrackCodec.toMediaItem(resolved))
+                }
+            }
+        }
     }
 
     fun playTrack(track: Track, queue: List<Track> = listOf(track)) {
@@ -120,20 +155,34 @@ class PlayerController(context: Context) {
     }
 
     fun playFromQueue(index: Int) {
-        controller?.let {
-            it.seekTo(index, 0L)
-            it.prepare()
-            it.play()
+        val c = controller ?: return
+        val item = if (index in 0 until c.mediaItemCount) TrackCodec.fromMediaItem(c.getMediaItemAt(index)) else null
+        if (item != null && NewPipeBridge.isLazyUri(item.playbackUri)) {
+            scope.launch {
+                val resolved = NewPipeBridge.resolveTrack(item)
+                if (!NewPipeBridge.isLazyUri(resolved.playbackUri) && index < c.mediaItemCount) {
+                    c.replaceMediaItem(index, TrackCodec.toMediaItem(resolved))
+                }
+                c.seekTo(index, 0L)
+                c.prepare()
+                c.play()
+            }
+        } else {
+            c.seekTo(index, 0L)
+            c.prepare()
+            c.play()
         }
     }
 
     fun addToQueue(track: Track) {
         val c = controller ?: return
-        val item = TrackCodec.toMediaItem(track)
         if (c.mediaItemCount == 0) {
             playAll(listOf(track))
-        } else {
-            c.addMediaItem(c.mediaItemCount, item)
+            return
+        }
+        scope.launch {
+            val resolved = NewPipeBridge.resolveTrack(track)
+            c.addMediaItem(c.mediaItemCount, TrackCodec.toMediaItem(resolved))
             sync()
         }
     }

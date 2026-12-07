@@ -54,6 +54,8 @@ object TrackRanker {
         points += when (track.sourceId) {
             "local" -> 25
             "ytmusic" -> 22
+            "soundcloud" -> 18
+            "audius" -> 16
             "archive" -> 10
             "itunes" -> -10
             else -> 0

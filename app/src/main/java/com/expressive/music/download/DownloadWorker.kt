@@ -12,6 +12,7 @@ import androidx.work.workDataOf
 import com.expressive.music.MusicApp
 import com.expressive.music.data.db.DownloadEntity
 import com.expressive.music.data.net.Http
+import com.expressive.music.data.source.NewPipeBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -50,7 +51,13 @@ class DownloadWorker(
                 return@withContext Result.success()
             }
 
-            val request = Request.Builder().url(url).build()
+            val resolvedUrl = if (NewPipeBridge.isLazyUri(url)) {
+                NewPipeBridge.resolvePlayableUrl(url) ?: throw IOException("Не удалось получить ссылку на аудиопоток")
+            } else {
+                url
+            }
+
+            val request = Request.Builder().url(resolvedUrl).build()
             val response = Http.client.newCall(request).execute()
             response.use { resp ->
                 if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")

@@ -1,0 +1,220 @@
+package com.expressive.music.data.source
+
+import com.expressive.music.data.model.Track
+import com.expressive.music.data.net.Http
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.StreamingService
+import org.schabi.newpipe.extractor.downloader.Downloader
+import org.schabi.newpipe.extractor.downloader.Request as NpRequest
+import org.schabi.newpipe.extractor.downloader.Response as NpResponse
+import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import org.schabi.newpipe.extractor.localization.ContentCountry
+import org.schabi.newpipe.extractor.localization.Localization
+import org.schabi.newpipe.extractor.search.SearchInfo
+import org.schabi.newpipe.extractor.stream.StreamInfo
+import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Нативный мост к NewPipeExtractor (YouTube Music + SoundCloud):
+ * мгновенный поиск сотен треков без зеркал + ленивое получение полного аудиопотока по клику.
+ */
+object NewPipeBridge {
+
+    const val PREFIX_YTMUSIC = "ytmusic://"
+    const val PREFIX_SOUNDCLOUD = "sc://"
+
+    @Volatile
+    private var initialized = false
+
+    private val streamUrlCache = ConcurrentHashMap<String, Pair<String, Long>>()
+    private const val CACHE_TTL_MS = 45 * 60 * 1000L
+
+    fun ensureInitialized() {
+        if (initialized) return
+        synchronized(this) {
+            if (!initialized) {
+                NewPipe.init(
+                    OkHttpDownloader(),
+                    Localization("ru", "RU"),
+                    ContentCountry("RU"),
+                )
+                initialized = true
+            }
+        }
+    }
+
+    fun isLazyUri(uri: String): Boolean =
+        uri.startsWith(PREFIX_YTMUSIC) || uri.startsWith(PREFIX_SOUNDCLOUD)
+
+    suspend fun searchYouTubeMusic(query: String, limit: Int = 20): List<Track> = withContext(Dispatchers.IO) {
+        ensureInitialized()
+        if (query.isBlank()) return@withContext emptyList()
+
+        // 1) Сначала ищем именно в разделе песен YouTube Music (music_songs)
+        val musicSongs = runCatching {
+            searchService(ServiceList.YouTube, query, listOf("music_songs"), limit)
+        }.getOrDefault(emptyList())
+
+        if (musicSongs.isNotEmpty()) return@withContext musicSongs
+
+        // 2) Если пусто — общий поиск по YouTube
+        runCatching {
+            searchService(ServiceList.YouTube, query, emptyList(), limit)
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun searchSoundCloud(query: String, limit: Int = 15): List<Track> = withContext(Dispatchers.IO) {
+        ensureInitialized()
+        if (query.isBlank()) return@withContext emptyList()
+        runCatching {
+            searchService(ServiceList.SoundCloud, query, listOf("tracks"), limit)
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun resolveTrack(track: Track): Track {
+        if (!isLazyUri(track.playbackUri)) return track
+        val resolved = resolvePlayableUrl(track.playbackUri) ?: return track
+        return track.copy(playbackUri = resolved)
+    }
+
+    suspend fun resolvePlayableUrl(lazyUri: String): String? = withContext(Dispatchers.IO) {
+        if (!isLazyUri(lazyUri)) return@withContext lazyUri
+
+        val now = System.currentTimeMillis()
+        streamUrlCache[lazyUri]?.let { (cachedUrl, ts) ->
+            if (now - ts < CACHE_TTL_MS) return@withContext cachedUrl
+        }
+
+        ensureInitialized()
+        val (service, targetUrl) = when {
+            lazyUri.startsWith(PREFIX_YTMUSIC) -> {
+                val idOrUrl = lazyUri.removePrefix(PREFIX_YTMUSIC)
+                val url = if (idOrUrl.startsWith("http")) idOrUrl else "https://www.youtube.com/watch?v=$idOrUrl"
+                ServiceList.YouTube to url
+            }
+            lazyUri.startsWith(PREFIX_SOUNDCLOUD) -> {
+                ServiceList.SoundCloud to lazyUri.removePrefix(PREFIX_SOUNDCLOUD)
+            }
+            else -> return@withContext lazyUri
+        }
+
+        val streamUrl = runCatching {
+            val info = StreamInfo.getInfo(service, targetUrl)
+            val best = info.audioStreams
+                .filter { !it.content.isNullOrBlank() }
+                .sortedWith(
+                    compareByDescending<org.schabi.newpipe.extractor.stream.AudioStream> {
+                        it.format?.suffix.equals("m4a", ignoreCase = true) ||
+                            it.format?.suffix.equals("mp3", ignoreCase = true)
+                    }.thenByDescending { it.averageBitrate },
+                )
+                .firstOrNull()
+            best?.content
+        }.getOrNull()
+
+        if (!streamUrl.isNullOrBlank()) {
+            streamUrlCache[lazyUri] = streamUrl to now
+        }
+        streamUrl
+    }
+
+    private fun searchService(
+        service: StreamingService,
+        query: String,
+        contentFilters: List<String>,
+        limit: Int,
+    ): List<Track> {
+        val handler = service.searchQHFactory.fromQuery(query, contentFilters, "")
+        val info = SearchInfo.getInfo(service, handler)
+        val isYoutube = service.serviceId == ServiceList.YouTube.serviceId
+
+        return info.relatedItems
+            .filterIsInstance<StreamInfoItem>()
+            .take(limit)
+            .mapNotNull { item ->
+                val url = item.url?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val title = item.name?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val artist = cleanArtist(item.uploaderName.orEmpty())
+                val durationMs = item.duration.takeIf { it > 0 }?.times(1000L)
+                val artwork = item.thumbnails.maxByOrNull { it.width }?.url
+
+                if (isYoutube) {
+                    val vid = extractVideoId(url) ?: url
+                    Track(
+                        id = "ytmusic:$vid",
+                        title = title,
+                        artist = artist,
+                        album = null,
+                        durationMs = durationMs,
+                        artworkUri = artwork ?: "https://i.ytimg.com/vi/$vid/hqdefault.jpg",
+                        playbackUri = PREFIX_YTMUSIC + vid,
+                        sourceId = "ytmusic",
+                        sourceName = "YouTube Music",
+                    )
+                } else {
+                    Track(
+                        id = "sc:${url.hashCode().toUInt()}",
+                        title = title,
+                        artist = artist,
+                        album = null,
+                        durationMs = durationMs,
+                        artworkUri = artwork,
+                        playbackUri = PREFIX_SOUNDCLOUD + url,
+                        sourceId = "soundcloud",
+                        sourceName = "SoundCloud",
+                    )
+                }
+            }
+    }
+
+    private val ytIdRegex = Regex("""(?:v=|youtu\.be/|shorts/|embed/)([A-Za-z0-9_-]{11})""")
+
+    private fun extractVideoId(url: String): String? =
+        ytIdRegex.find(url)?.groupValues?.getOrNull(1)
+
+    private fun cleanArtist(raw: String): String = raw
+        .removeSuffix(" - Topic")
+        .removeSuffix("VEVO")
+        .trim()
+
+    private class OkHttpDownloader : Downloader() {
+        override fun execute(request: NpRequest): NpResponse {
+            val builder = Request.Builder().url(request.url())
+            request.headers().forEach { (name, values) ->
+                values.forEach { v -> builder.addHeader(name, v) }
+            }
+            if (request.headers()["User-Agent"].isNullOrEmpty()) {
+                builder.header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+                )
+            }
+            val data = request.dataToSend()
+            when (request.httpMethod().uppercase()) {
+                "POST" -> builder.post((data ?: ByteArray(0)).toRequestBody(null))
+                "HEAD" -> builder.head()
+                else -> builder.get()
+            }
+
+            Http.client.newCall(builder.build()).execute().use { resp ->
+                if (resp.code == 429) {
+                    throw ReCaptchaException("reCaptcha Challenge requested", request.url())
+                }
+                val body = resp.body?.string()
+                return NpResponse(
+                    resp.code,
+                    resp.message,
+                    resp.headers.toMultimap(),
+                    body,
+                    resp.request.url.toString(),
+                )
+            }
+        }
+    }
+}

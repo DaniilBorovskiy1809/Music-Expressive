@@ -41,14 +41,26 @@ class YouTubeMusicSource : MusicSource {
     override suspend fun search(query: String, limit: Int): List<Track> {
         if (query.isBlank()) return emptyList()
 
-        // 1) Прямой InnerTube search + player (работает без сторонних зеркал)
-        val innerTubeTracks = runCatching { searchInnerTube(query, limit) }.getOrNull()
-        if (!innerTubeTracks.isNullOrEmpty()) return innerTubeTracks
+        // 1) Мгновенный поиск через NewPipeExtractor (YouTube Music — все песни мира, без зеркал)
+        val npTracks = runCatching { NewPipeBridge.searchYouTubeMusic(query, limit) }.getOrNull()
+        if (!npTracks.isNullOrEmpty()) return npTracks
 
-        // 2) Резерв: Piped зеркала
-        for (mirror in pipedMirrors) {
-            val found = runCatching { searchPiped(mirror, query, limit) }.getOrNull()
-            if (!found.isNullOrEmpty()) return found
+        // 2) Резерв: прямой InnerTube search (с ленивым URI ytmusic://)
+        val candidates = runCatching { searchInnerTubeCandidates(query, limit.coerceAtMost(20)) }.getOrNull()
+        if (!candidates.isNullOrEmpty()) {
+            return candidates.map { c ->
+                Track(
+                    id = "ytmusic:${c.videoId}",
+                    title = c.title,
+                    artist = c.artist,
+                    album = null,
+                    durationMs = c.durationMs,
+                    artworkUri = c.artwork,
+                    playbackUri = NewPipeBridge.PREFIX_YTMUSIC + c.videoId,
+                    sourceId = id,
+                    sourceName = this.title,
+                )
+            }
         }
 
         return emptyList()
