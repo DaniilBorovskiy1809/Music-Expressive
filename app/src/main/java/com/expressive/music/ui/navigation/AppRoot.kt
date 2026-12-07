@@ -1,5 +1,10 @@
 package com.expressive.music.ui.navigation
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -21,7 +26,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -39,7 +43,7 @@ import com.expressive.music.ui.player.PlayerScreen
 import com.expressive.music.ui.playlist.PlaylistScreen
 import com.expressive.music.ui.search.SearchScreen
 import com.expressive.music.ui.settings.SettingsScreen
-import com.expressive.music.ui.theme.TextSecondary
+import com.expressive.music.ui.theme.ExpressiveMotion
 import com.expressive.music.util.decodeArg
 import com.expressive.music.util.encodeArg
 
@@ -102,6 +106,22 @@ fun AppRoot(
             navController = navController,
             startDestination = Routes.HOME,
             modifier = Modifier.padding(padding),
+            enterTransition = {
+                fadeIn(
+                    animationSpec = tween(
+                        durationMillis = ExpressiveMotion.DurationMedium1,
+                        easing = ExpressiveMotion.EmphasizedDecelerate,
+                    ),
+                )
+            },
+            exitTransition = {
+                fadeOut(
+                    animationSpec = tween(
+                        durationMillis = ExpressiveMotion.DurationShort4,
+                        easing = ExpressiveMotion.EmphasizedAccelerate,
+                    ),
+                )
+            },
         ) {
             composable(Routes.HOME) {
                 HomeScreen(
@@ -164,10 +184,22 @@ fun AppRoot(
             composable(
                 route = Routes.PLAYER,
                 enterTransition = {
-                    androidx.compose.animation.slideInVertically(initialOffsetY = { it })
+                    slideInVertically(
+                        animationSpec = tween(
+                            durationMillis = ExpressiveMotion.DurationMedium3,
+                            easing = ExpressiveMotion.EmphasizedDecelerate,
+                        ),
+                        initialOffsetY = { it },
+                    )
                 },
                 exitTransition = {
-                    androidx.compose.animation.slideOutVertically(targetOffsetY = { it })
+                    slideOutVertically(
+                        animationSpec = tween(
+                            durationMillis = ExpressiveMotion.DurationMedium2,
+                            easing = ExpressiveMotion.EmphasizedAccelerate,
+                        ),
+                        targetOffsetY = { it },
+                    )
                 },
             ) {
                 PlayerScreen(onBack = { navController.popBackStack() })
@@ -188,7 +220,7 @@ private fun BottomBar(navController: NavHostController, currentRoute: String?) {
     )
 
     NavigationBar(
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
         tonalElevation = 0.dp,
     ) {
         items.forEach { item ->
@@ -205,13 +237,18 @@ private fun BottomBar(navController: NavHostController, currentRoute: String?) {
                     }
                 },
                 icon = { Icon(item.icon, contentDescription = item.label) },
-                label = { Text(item.label) },
+                label = {
+                    Text(
+                        text = item.label,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                },
                 colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     selectedTextColor = MaterialTheme.colorScheme.primary,
-                    unselectedIconColor = TextSecondary,
-                    unselectedTextColor = TextSecondary,
-                    indicatorColor = MaterialTheme.colorScheme.surfaceVariant,
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
                 ),
             )
         }

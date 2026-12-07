@@ -2,6 +2,7 @@ package com.expressive.music.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -22,6 +24,8 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -38,12 +42,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.expressive.music.data.model.Playlist
 import com.expressive.music.data.model.Track
-import com.expressive.music.ui.theme.SurfaceElevated
-import com.expressive.music.ui.theme.TextSecondary
+import com.expressive.music.ui.theme.ExpressiveCorners
 
 /** Контекстное меню строки трека: очередь, загрузка, избранное, плейлист. */
 @Composable
@@ -58,63 +62,70 @@ fun TrackActionsMenu(
 ) {
     var expanded by remember { mutableStateOf(false) }
 
-    IconButton(onClick = { expanded = true }) {
-        Icon(
-            imageVector = Icons.Default.MoreVert,
-            contentDescription = "Действия",
-            tint = TextSecondary,
-        )
-    }
+    Box {
+        IconButton(onClick = { expanded = true }) {
+            Icon(
+                imageVector = Icons.Default.MoreVert,
+                contentDescription = "Действия",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
-    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-        DropdownMenuItem(
-            text = { Text("Воспроизвести следующим") },
-            leadingIcon = { Icon(Icons.Default.PlaylistAdd, contentDescription = null) },
-            onClick = { expanded = false; onPlayNext() },
-        )
-        DropdownMenuItem(
-            text = { Text("Добавить в очередь") },
-            leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
-            onClick = { expanded = false; onAddToQueue() },
-        )
-        if (onAddToPlaylist != null) {
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            shape = RoundedCornerShape(ExpressiveCorners.Large),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
             DropdownMenuItem(
-                text = { Text("Добавить в плейлист") },
-                leadingIcon = { Icon(Icons.Default.MusicNote, contentDescription = null) },
-                onClick = { expanded = false; onAddToPlaylist() },
+                text = { Text("Воспроизвести следующим") },
+                leadingIcon = { Icon(Icons.Default.PlaylistAdd, contentDescription = null) },
+                onClick = { expanded = false; onPlayNext() },
             )
-        }
-        if (onDownload != null) {
             DropdownMenuItem(
-                text = { Text("Скачать") },
-                leadingIcon = { Icon(Icons.Default.Download, contentDescription = null) },
-                onClick = { expanded = false; onDownload() },
+                text = { Text("Добавить в очередь") },
+                leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
+                onClick = { expanded = false; onAddToQueue() },
             )
-        }
-        if (onToggleFavorite != null) {
-            DropdownMenuItem(
-                text = { Text("Изменить избранное") },
-                leadingIcon = { Icon(Icons.Default.FavoriteBorder, contentDescription = null) },
-                onClick = { expanded = false; onToggleFavorite() },
-            )
-        }
-        if (onDelete != null) {
-            DropdownMenuItem(
-                text = { Text("Удалить", color = MaterialTheme.colorScheme.error) },
-                leadingIcon = {
-                    Icon(
-                        Icons.Default.Delete,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                    )
-                },
-                onClick = { expanded = false; onDelete() },
-            )
+            if (onAddToPlaylist != null) {
+                DropdownMenuItem(
+                    text = { Text("Добавить в плейлист") },
+                    leadingIcon = { Icon(Icons.Default.MusicNote, contentDescription = null) },
+                    onClick = { expanded = false; onAddToPlaylist() },
+                )
+            }
+            if (onDownload != null) {
+                DropdownMenuItem(
+                    text = { Text("Скачать") },
+                    leadingIcon = { Icon(Icons.Default.Download, contentDescription = null) },
+                    onClick = { expanded = false; onDownload() },
+                )
+            }
+            if (onToggleFavorite != null) {
+                DropdownMenuItem(
+                    text = { Text("Изменить избранное") },
+                    leadingIcon = { Icon(Icons.Default.FavoriteBorder, contentDescription = null) },
+                    onClick = { expanded = false; onToggleFavorite() },
+                )
+            }
+            if (onDelete != null) {
+                DropdownMenuItem(
+                    text = { Text("Удалить", color = MaterialTheme.colorScheme.error) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.Delete,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                    },
+                    onClick = { expanded = false; onDelete() },
+                )
+            }
         }
     }
 }
 
-/** Выбор плейлиста: список + быстрое создание. */
+/** Выбор плейлиста: список + быстрое создание (M3 ExtraLarge dialog). */
 @Composable
 fun PlaylistPickerDialog(
     playlists: List<Playlist>,
@@ -126,15 +137,22 @@ fun PlaylistPickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-        title = { Text("Добавить в плейлист") },
+        shape = RoundedCornerShape(ExpressiveCorners.ExtraLarge),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = {
+            Text(
+                text = "Добавить в плейлист",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+            )
+        },
         text = {
             Column {
                 if (playlists.isEmpty()) {
                     Text(
                         text = "Плейлистов пока нет — создайте новый:",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                 }
@@ -142,19 +160,32 @@ fun PlaylistPickerDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(ExpressiveCorners.Medium))
                             .clickable { onPick(playlist.id) }
-                            .padding(horizontal = 8.dp, vertical = 12.dp),
+                            .padding(horizontal = 10.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(ExpressiveCorners.Small))
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MusicNote,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
                             Text(playlist.name, style = MaterialTheme.typography.titleSmall)
                             Text(
                                 "${playlist.trackCount} трек(ов)",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
@@ -166,17 +197,26 @@ fun PlaylistPickerDialog(
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = { Text("Название плейлиста") },
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(ExpressiveCorners.Medium),
                 )
-                if (name.isNotBlank()) {
-                    TextButton(onClick = { onCreate(name.trim()) }) {
-                        Text("Создать", color = MaterialTheme.colorScheme.primary)
-                    }
-                }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Отмена") }
+            if (name.isNotBlank()) {
+                Button(
+                    onClick = { onCreate(name.trim()) },
+                    shape = CircleShape,
+                ) {
+                    Text("Создать")
+                }
+            } else {
+                TextButton(onClick = onDismiss) { Text("Закрыть") }
+            }
+        },
+        dismissButton = {
+            if (name.isNotBlank()) {
+                TextButton(onClick = onDismiss) { Text("Отмена") }
+            }
         },
     )
 }
@@ -191,12 +231,32 @@ fun ConfirmDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-        title = { Text(title) },
-        text = { Text(message, color = TextSecondary) },
+        shape = RoundedCornerShape(ExpressiveCorners.ExtraLarge),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
         confirmButton = {
-            TextButton(onClick = { onConfirm(); onDismiss() }) {
-                Text("Удалить", color = MaterialTheme.colorScheme.error)
+            Button(
+                onClick = { onConfirm(); onDismiss() },
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                ),
+            ) {
+                Text("Удалить")
             }
         },
         dismissButton = {
@@ -205,7 +265,10 @@ fun ConfirmDialog(
     )
 }
 
-/** Карточка плейлиста в медиатеке. */
+/**
+ * Тональная карточка плейлиста в медиатеке.
+ * Внешнее скругление 20dp + padding 10dp -> концентрическое внутреннее скругление обложки 10dp.
+ */
 @Composable
 fun PlaylistCard(
     playlist: Playlist,
@@ -215,40 +278,53 @@ fun PlaylistCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(ExpressiveCorners.LargeIncreased))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
             .clickable(onClick = onClick)
-            .padding(8.dp),
+            .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Artwork(url = playlist.artworkUri, size = 56.dp, cornerRadius = 8.dp)
-        Spacer(modifier = Modifier.width(12.dp))
+        Artwork(
+            url = playlist.artworkUri,
+            size = 56.dp,
+            cornerRadius = ExpressiveCorners.concentric(ExpressiveCorners.LargeIncreased, 10.dp),
+        )
+        Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = playlist.name,
                 style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = "${playlist.trackCount} трек(ов)",
                 style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         IconButton(onClick = onLongClick) {
-            Icon(Icons.Default.Close, contentDescription = null, tint = TextSecondary)
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = "Удалить плейлист",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
 
-/** Тост-подобная подсказка (тонкая плашка). */
+/** Тональная плашка-подсказка. */
 @Composable
 fun HintBar(text: String, modifier: Modifier = Modifier) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(SurfaceElevated, RoundedCornerShape(10.dp))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .clip(RoundedCornerShape(ExpressiveCorners.Large))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
@@ -258,6 +334,10 @@ fun HintBar(text: String, modifier: Modifier = Modifier) {
             modifier = Modifier.size(16.dp),
         )
         Spacer(modifier = Modifier.width(10.dp))
-        Text(text = text, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

@@ -1,11 +1,14 @@
 package com.expressive.music.ui.library
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,6 +21,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Album
@@ -28,13 +32,12 @@ import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -47,11 +50,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.compose.AsyncImage
 import com.expressive.music.data.db.DownloadEntity
 import com.expressive.music.data.model.Album
 import com.expressive.music.data.model.Artist
@@ -59,13 +65,16 @@ import com.expressive.music.data.model.Track
 import com.expressive.music.ui.LocalApp
 import com.expressive.music.ui.components.Artwork
 import com.expressive.music.ui.components.ConfirmDialog
+import com.expressive.music.ui.components.ConnectedButtonGroup
+import com.expressive.music.ui.components.ConnectedGroupItem
 import com.expressive.music.ui.components.EmptyState
 import com.expressive.music.ui.components.PlaylistCard
 import com.expressive.music.ui.components.PlaylistPickerDialog
 import com.expressive.music.ui.components.SectionHeader
 import com.expressive.music.ui.components.TrackActionsMenu
 import com.expressive.music.ui.components.TrackRow
-import com.expressive.music.ui.theme.TextSecondary
+import com.expressive.music.ui.components.WavyProgressIndicator
+import com.expressive.music.ui.theme.ExpressiveCorners
 import kotlinx.coroutines.launch
 
 @Composable
@@ -87,64 +96,91 @@ fun LibraryScreen(
 
     LaunchedEffect(initialTab) { viewModel.setTab(initialTab) }
 
+    val tabItems = remember {
+        LibraryTab.entries.map { ConnectedGroupItem(id = it.name, label = it.title) }
+    }
+
     Column(modifier = modifier.fillMaxSize()) {
-        androidx.compose.material3.ScrollableTabRow(
-            selectedTabIndex = state.tab.ordinal,
-            modifier = Modifier.fillMaxWidth(),
-            containerColor = MaterialTheme.colorScheme.background,
-            contentColor = MaterialTheme.colorScheme.primary,
-            edgePadding = 16.dp,
-            divider = {},
-        ) {
-            LibraryTab.entries.forEach { tab ->
-                Tab(
-                    selected = state.tab == tab,
-                    onClick = { viewModel.setTab(tab) },
-                    text = { Text(tab.title, style = MaterialTheme.typography.labelMedium) },
-                )
-            }
-        }
+        // Editorial header
+        Text(
+            text = "Медиатека",
+            style = MaterialTheme.typography.headlineLarge,
+            fontWeight = FontWeight.Black,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 12.dp),
+        )
+
+        // Official M3 Expressive Connected Button Group replacing legacy ScrollableTabRow
+        ConnectedButtonGroup(
+            items = tabItems,
+            selectedId = state.tab.name,
+            onSelect = { name ->
+                LibraryTab.entries.firstOrNull { it.name == name }?.let(viewModel::setTab)
+            },
+            scrollable = true,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
 
         when {
             state.permissionNeeded -> {
-                Column(
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.LibraryMusic,
-                        contentDescription = null,
-                        tint = TextSecondary,
-                        modifier = Modifier.size(48.dp),
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = "Нужен доступ к музыке на устройстве",
-                        style = MaterialTheme.typography.titleMedium,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Чтобы видеть локальные треки и альбомы, разрешите чтение аудио. "
-                            + "Всё остальное — поиск, веб-парсер, радио — работает и без этого.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    )
-                    Spacer(modifier = Modifier.height(20.dp))
-                    Button(onClick = onNeedPermission) { Text("Дать доступ") }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(ExpressiveCorners.ExtraLarge))
+                            .background(MaterialTheme.colorScheme.surfaceContainer)
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.LibraryMusic,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(30.dp),
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text(
+                            text = "Нужен доступ к музыке на устройстве",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Чтобы видеть локальные треки и альбомы, разрешите чтение аудио. " +
+                                "Всё остальное — поиск, веб-парсер, радио — работает и без этого.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                        Button(
+                            onClick = onNeedPermission,
+                            shape = CircleShape,
+                        ) {
+                            Text("Дать доступ")
+                        }
+                    }
                 }
             }
 
             state.loading -> {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 }
             }
@@ -172,9 +208,9 @@ fun LibraryScreen(
                         } else {
                             LazyVerticalGrid(
                                 columns = GridCells.Fixed(2),
-                                contentPadding = PaddingValues(16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier.fillMaxSize(),
                             ) {
                                 items(state.albums, key = { it.key }) { album ->
@@ -188,7 +224,11 @@ fun LibraryScreen(
                         if (state.artists.isEmpty()) {
                             EmptyState(icon = Icons.Default.Person, title = "Исполнителей пока нет")
                         } else {
-                            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
                                 items(state.artists, key = { it.name }) { artist ->
                                     ArtistRow(
                                         artist = artist,
@@ -216,7 +256,10 @@ fun LibraryScreen(
                                     subtitle = "Соберите свои подборки из любого источника",
                                 )
                             } else {
-                                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(bottom = 24.dp),
+                                ) {
                                     items(state.playlists, key = { "pl-${it.id}" }) { playlist ->
                                         PlaylistCard(
                                             playlist = playlist,
@@ -294,12 +337,15 @@ private fun TracksTab(
         )
         return
     }
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 24.dp),
+    ) {
         itemsIndexed(tracks) { index, track ->
             TrackRow(
                 track = track,
                 onClick = { onPlay(index) },
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
                 subtitle = if (track.album != null) "${track.displayArtist} · ${track.displayAlbum}"
                 else track.displayArtist,
                 trailing = {
@@ -333,24 +379,53 @@ private fun AlbumGridCard(album: Album, onClick: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
+            .clip(RoundedCornerShape(ExpressiveCorners.LargeIncreased))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .clickable(onClick = onClick)
+            .padding(8.dp),
     ) {
-        Artwork(url = album.artworkUri, size = 160.dp, cornerRadius = 10.dp)
+        val innerCorner = ExpressiveCorners.concentric(ExpressiveCorners.LargeIncreased, 8.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(innerCorner))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (album.artworkUri.isNullOrBlank()) {
+                Icon(
+                    imageVector = Icons.Default.Album,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(44.dp),
+                )
+            } else {
+                AsyncImage(
+                    model = album.artworkUri,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = album.title,
             style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 4.dp),
         )
         Text(
             text = album.artist,
             style = MaterialTheme.typography.bodySmall,
-            color = TextSecondary,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
         )
     }
 }
@@ -360,18 +435,27 @@ private fun ArtistRow(artist: Artist, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(ExpressiveCorners.Large))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Artwork(url = artist.artworkUri, size = 48.dp, cornerRadius = 24.dp)
         Spacer(modifier = Modifier.width(14.dp))
         Column {
-            Text(artist.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                text = artist.name,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             Text(
                 text = "${artist.trackCount} трек(ов)",
                 style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
@@ -394,22 +478,39 @@ private fun DownloadsTab(
     }
     var pendingDelete by remember { mutableStateOf<String?>(null) }
 
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         items(downloads, key = { it.trackId }) { item ->
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(RoundedCornerShape(ExpressiveCorners.LargeIncreased))
+                    .background(MaterialTheme.colorScheme.surfaceContainer)
                     .clickable(enabled = item.status == DownloadEntity.STATUS_DONE) { onOpen(item) }
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(item.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = statusLabel(item),
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (item.status == DownloadEntity.STATUS_FAILED) MaterialTheme.colorScheme.error
-                            else TextSecondary,
+                            color = if (item.status == DownloadEntity.STATUS_FAILED) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                             maxLines = 1,
                         )
                     }
@@ -423,18 +524,20 @@ private fun DownloadsTab(
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     TextButton(onClick = { pendingDelete = item.trackId }) {
-                        Text("Удалить", color = TextSecondary, style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            text = "Удалить",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
                     }
                 }
                 if (item.status == DownloadEntity.STATUS_RUNNING || item.status == DownloadEntity.STATUS_QUEUED) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    LinearProgressIndicator(
-                        progress = { item.progress / 100f },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(4.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    Spacer(modifier = Modifier.height(8.dp))
+                    WavyProgressIndicator(
+                        progress = item.progress / 100f,
+                        isAnimating = item.status == DownloadEntity.STATUS_RUNNING,
+                        activeColor = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                     )
                 }
             }
@@ -462,10 +565,17 @@ private fun statusLabel(item: DownloadEntity): String = when (item.status) {
 @Composable
 private fun CreatePlaylistDialog(onCreate: (String) -> Unit, onDismiss: () -> Unit) {
     var name by remember { mutableStateOf("") }
-    androidx.compose.material3.AlertDialog(
+    AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-        title = { Text("Новый плейлист") },
+        shape = RoundedCornerShape(ExpressiveCorners.ExtraLarge),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = {
+            Text(
+                text = "Новый плейлист",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+            )
+        },
         text = {
             OutlinedTextField(
                 value = name,
@@ -473,16 +583,19 @@ private fun CreatePlaylistDialog(onCreate: (String) -> Unit, onDismiss: () -> Un
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = { Text("Название") },
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(ExpressiveCorners.Medium),
             )
         },
         confirmButton = {
-            androidx.compose.material3.TextButton(
+            Button(
                 onClick = { if (name.isNotBlank()) onCreate(name.trim()) },
-            ) { Text("Создать") }
+                shape = CircleShape,
+            ) {
+                Text("Создать")
+            }
         },
         dismissButton = {
-            androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Отмена") }
+            TextButton(onClick = onDismiss) { Text("Отмена") }
         },
     )
 }

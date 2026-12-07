@@ -1,7 +1,6 @@
 package com.expressive.music.ui.settings
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +23,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FolderOff
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -31,7 +31,6 @@ import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -40,13 +39,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.expressive.music.ui.theme.TextSecondary
+import com.expressive.music.ui.components.DividerThin
+import com.expressive.music.ui.components.WavyProgressIndicator
+import com.expressive.music.ui.theme.ExpressiveCorners
+import com.expressive.music.ui.theme.HeroCookieShape
 
 @Composable
 fun SettingsScreen(
@@ -60,36 +63,63 @@ fun SettingsScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // Editorial header + isolated 7-sided scalloped cookie profile emblem (anti-cookie-spam compliant)
         item {
-            Column(modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
-                Text(
-                    text = "Профиль",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
-                )
-                Text(
-                    text = "Настройки и статистика",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.ExtraBold,
-                )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Профиль",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = "Настройки",
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.Black,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(54.dp)
+                        .clip(HeroCookieShape)
+                        .background(MaterialTheme.colorScheme.tertiaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MusicNote,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
             }
         }
 
-        // Карточка статистики прослушиваний (MD3 Expressive)
+        // Tonal Stats Bento Grid
         item {
             SectionTitle("Статистика")
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 StatCard(
                     icon = Icons.Default.GraphicEq,
                     value = state.stats.totalPlays.toString(),
                     label = "Прослушиваний",
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.weight(1f),
                 )
                 StatCard(
                     icon = Icons.Default.Timer,
                     value = formatListenTime(state.stats.totalListenMs),
                     label = "Время с музыкой",
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -121,31 +151,43 @@ fun SettingsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp))
+                        .clip(RoundedCornerShape(ExpressiveCorners.ExtraLarge))
                         .background(MaterialTheme.colorScheme.surfaceContainer)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp))
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
                         text = "Топ исполнителей",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
                     )
                     state.stats.topArtists.forEachIndexed { idx, (artist, count) ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = "${idx + 1}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.width(24.dp),
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (idx == 0) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "${idx + 1}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (idx == 0) MaterialTheme.colorScheme.onPrimaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
                             Text(
                                 text = artist,
                                 style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
@@ -153,7 +195,7 @@ fun SettingsScreen(
                             Text(
                                 text = "$count",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = TextSecondary,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
@@ -161,110 +203,114 @@ fun SettingsScreen(
             }
         }
 
-        // Настройки воспроизведения и библиотеки
+        // Grouped Playback & Library Settings
         item {
             Spacer(modifier = Modifier.height(4.dp))
-            SectionTitle("Настройки")
-        }
-
-        item {
-            ToggleSettingRow(
-                icon = Icons.Default.WifiOff,
-                title = "Офлайн-режим",
-                subtitle = "Не использовать интернет, играть только скачанное",
-                checked = state.offlineMode,
-                onCheckedChange = viewModel::setOfflineMode,
-            )
-        }
-
-        item {
-            ToggleSettingRow(
-                icon = Icons.Default.FolderOff,
-                title = "Локальные файлы устройства",
-                subtitle = "Показывать аудиофайлы из памяти телефона (выкл. по умолчанию)",
-                checked = state.showLocalDeviceMusic,
-                onCheckedChange = viewModel::setShowLocalDeviceMusic,
-            )
-        }
-
-        // Обновление и обслуживание
-        item {
-            Spacer(modifier = Modifier.height(4.dp))
-            SectionTitle("Приложение · v${state.appVersion}")
-        }
-
-        item {
+            SectionTitle("Воспроизведение и библиотека")
+            Spacer(modifier = Modifier.height(10.dp))
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp))
-                    .clickable(enabled = !state.checkingUpdate && state.updateProgress == null) {
-                        if (state.availableUpdate != null) viewModel.installUpdate()
-                        else viewModel.checkForUpdates()
-                    }
-                    .padding(16.dp),
+                    .clip(RoundedCornerShape(ExpressiveCorners.ExtraLarge))
+                    .background(MaterialTheme.colorScheme.surfaceContainer),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.SystemUpdate,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = state.availableUpdate?.let { "Установить ${it.version}" } ?: "Проверить обновления",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = when {
-                                state.updateProgress != null -> "Скачиваем APK… ${(state.updateProgress!! * 100).toInt()}%"
-                                state.checkingUpdate -> "Проверяем GitHub Releases…"
-                                state.availableUpdate != null -> "Нажмите для установки новой версии"
-                                else -> "Текущая версия: v${state.appVersion}"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
-                        )
-                    }
-                    if (state.checkingUpdate) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-                if (state.updateProgress != null) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    LinearProgressIndicator(
-                        progress = { state.updateProgress!! },
-                        modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
-                    )
-                }
+                ToggleSettingRow(
+                    icon = Icons.Default.WifiOff,
+                    title = "Офлайн-режим",
+                    subtitle = "Не использовать интернет, играть только скачанное",
+                    checked = state.offlineMode,
+                    onCheckedChange = viewModel::setOfflineMode,
+                )
+                DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
+                ToggleSettingRow(
+                    icon = Icons.Default.FolderOff,
+                    title = "Локальные файлы устройства",
+                    subtitle = "Показывать аудиофайлы из памяти телефона",
+                    checked = state.showLocalDeviceMusic,
+                    onCheckedChange = viewModel::setShowLocalDeviceMusic,
+                )
             }
         }
 
+        // App Updates & Maintenance
         item {
-            ActionSettingRow(
-                icon = Icons.Default.CleaningServices,
-                title = "Очистить кэш",
-                subtitle = "Удалить кэшированные обложки, тексты и временные APK",
-                onClick = viewModel::clearCache,
-            )
-        }
+            Spacer(modifier = Modifier.height(4.dp))
+            SectionTitle("Приложение · v${state.appVersion}")
+            Spacer(modifier = Modifier.height(10.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(ExpressiveCorners.ExtraLarge))
+                    .background(MaterialTheme.colorScheme.surfaceContainer),
+            ) {
+                // Update row with WavyProgressIndicator
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !state.checkingUpdate && state.updateProgress == null) {
+                            if (state.availableUpdate != null) viewModel.installUpdate()
+                            else viewModel.checkForUpdates()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SettingIconBadge(icon = Icons.Default.SystemUpdate)
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = state.availableUpdate?.let { "Установить ${it.version}" }
+                                    ?: "Проверить обновления",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = when {
+                                    state.updateProgress != null -> "Скачиваем APK… ${(state.updateProgress!! * 100).toInt()}%"
+                                    state.checkingUpdate -> "Проверяем GitHub Releases…"
+                                    state.availableUpdate != null -> "Нажмите для установки новой версии"
+                                    else -> "Текущая версия: v${state.appVersion}"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (state.checkingUpdate) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                    if (state.updateProgress != null) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        WavyProgressIndicator(
+                            progress = state.updateProgress!!,
+                            isAnimating = true,
+                            activeColor = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        )
+                    }
+                }
 
-        item {
-            ActionSettingRow(
-                icon = Icons.Default.Refresh,
-                title = "Сбросить статистику",
-                subtitle = "Обнулить счётчик прослушиваний и топ исполнителей",
-                onClick = viewModel::resetStats,
-            )
+                DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
+
+                ActionSettingRow(
+                    icon = Icons.Default.CleaningServices,
+                    title = "Очистить кэш",
+                    subtitle = "Удалить кэшированные обложки, тексты и временные APK",
+                    onClick = viewModel::clearCache,
+                )
+
+                DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
+
+                ActionSettingRow(
+                    icon = Icons.Default.Refresh,
+                    title = "Сбросить статистику",
+                    subtitle = "Обнулить счётчик прослушиваний и топ исполнителей",
+                    onClick = viewModel::resetStats,
+                )
+            }
         }
 
         state.statusMessage?.let { msg ->
@@ -272,9 +318,9 @@ fun SettingsScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(ExpressiveCorners.Large))
                         .background(MaterialTheme.colorScheme.primaryContainer)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                 ) {
                     Text(
                         text = msg,
@@ -292,10 +338,28 @@ private fun SectionTitle(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.ExtraBold,
         color = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.padding(horizontal = 4.dp),
     )
+}
+
+@Composable
+private fun SettingIconBadge(icon: ImageVector) {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(RoundedCornerShape(ExpressiveCorners.Medium))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp),
+        )
+    }
 }
 
 @Composable
@@ -304,32 +368,38 @@ private fun StatCard(
     value: String,
     label: String,
     modifier: Modifier = Modifier,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(ExpressiveCorners.LargeIncreased))
+            .background(containerColor)
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
+            tint = if (containerColor == MaterialTheme.colorScheme.surfaceContainer) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                contentColor
+            },
             modifier = Modifier.size(20.dp),
         )
         Text(
             text = value,
             style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.ExtraBold,
+            fontWeight = FontWeight.Black,
+            color = contentColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         Text(
             text = label,
             style = MaterialTheme.typography.bodySmall,
-            color = TextSecondary,
+            color = contentColor.copy(alpha = 0.75f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -347,25 +417,21 @@ private fun ToggleSettingRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp))
             .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(22.dp),
-        )
-        Spacer(modifier = Modifier.width(12.dp))
+        SettingIconBadge(icon = icon)
+        Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(text = title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(10.dp))
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
@@ -380,23 +446,19 @@ private fun ActionSettingRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp))
             .clickable(onClick = onClick)
-            .padding(16.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(22.dp),
-        )
-        Spacer(modifier = Modifier.width(12.dp))
+        SettingIconBadge(icon = icon)
+        Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(text = title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

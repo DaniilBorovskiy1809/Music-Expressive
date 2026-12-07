@@ -1,7 +1,7 @@
 package com.expressive.music.ui.search
 
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,13 +15,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.NorthWest
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
@@ -36,22 +37,25 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.expressive.music.ui.components.Chip
+import com.expressive.music.data.model.Track
+import com.expressive.music.ui.components.ConnectedButtonGroup
+import com.expressive.music.ui.components.ConnectedGroupItem
 import com.expressive.music.ui.components.EmptyState
 import com.expressive.music.ui.components.SectionHeader
 import com.expressive.music.ui.components.TrackActionsMenu
 import com.expressive.music.ui.components.TrackRow
-import com.expressive.music.ui.theme.TextSecondary
+import com.expressive.music.ui.theme.ExpressiveCorners
 import com.expressive.music.util.looksLikeUrl
 
 @Composable
 fun SearchScreen(
-    onPlayAll: (List<com.expressive.music.data.model.Track>, Int) -> Unit,
+    onPlayAll: (List<Track>, Int) -> Unit,
     modifier: Modifier = Modifier,
     viewModel: SearchViewModel = viewModel(),
 ) {
@@ -60,66 +64,90 @@ fun SearchScreen(
 
     LaunchedEffect(Unit) { viewModel.loadFavorites() }
 
+    val sourceItems = buildList {
+        add(ConnectedGroupItem(id = "all", label = "Все"))
+        viewModel.sources().forEach { source ->
+            add(ConnectedGroupItem(id = source.id, label = source.title))
+        }
+    }
+
     Column(modifier = modifier.fillMaxSize()) {
+        // Editorial screen header
+        Text(
+            text = "Поиск",
+            style = MaterialTheme.typography.headlineLarge,
+            fontWeight = FontWeight.Black,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 10.dp),
+        )
+
+        // M3 Expressive Pill Search Bar (corner-full, tonal surfaceContainerHigh, no harsh border)
         OutlinedTextField(
             value = state.query,
             onValueChange = viewModel::onQueryChange,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            placeholder = { Text("Треки, артисты, альбомы или ссылка") },
+                .padding(horizontal = 16.dp),
+            placeholder = {
+                Text(
+                    text = "Треки, артисты, альбомы или ссылка",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
             leadingIcon = {
-                Icon(Icons.Default.Search, contentDescription = null, tint = TextSecondary)
+                Icon(
+                    imageVector = Icons.Default.Search,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
             },
             trailingIcon = {
                 if (state.query.isNotEmpty()) {
                     IconButton(onClick = { viewModel.onQueryChange("") }) {
-                        Icon(Icons.Default.Clear, contentDescription = "Очистить")
+                        Icon(
+                            imageVector = Icons.Default.Clear,
+                            contentDescription = "Очистить",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             },
             singleLine = true,
-            shape = RoundedCornerShape(14.dp),
+            shape = CircleShape,
             colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                focusedBorderColor = Color.Transparent,
+                unfocusedBorderColor = Color.Transparent,
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             ),
         )
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Chip(label = "Все", selected = state.sourceFilter == null, onClick = { viewModel.setSourceFilter(null) })
-            viewModel.sources().forEach { source ->
-                Chip(
-                    label = source.title,
-                    selected = state.sourceFilter == source.id,
-                    onClick = { viewModel.setSourceFilter(source.id) },
-                )
-            }
-        }
+        Spacer(modifier = Modifier.height(12.dp))
 
-        Spacer(modifier = Modifier.height(8.dp))
+        // Connected Button Group for source filters
+        ConnectedButtonGroup(
+            items = sourceItems,
+            selectedId = state.sourceFilter ?: "all",
+            onSelect = { id -> viewModel.setSourceFilter(if (id == "all") null else id) },
+            scrollable = true,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
 
         when {
             state.loading -> {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 32.dp),
+                        .padding(top = 48.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
                     Text(
                         text = if (state.isUrlMode) "Разбираем ссылку…" else "Ищем в источниках…",
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
@@ -136,29 +164,44 @@ fun SearchScreen(
 
             state.groups.isEmpty() && state.query.isBlank() && history.isNotEmpty() -> {
                 SectionHeader(
-                    title = "История запросов",
+                    title = "Недавние запросы",
                     actionLabel = "Очистить",
                     onAction = { viewModel.clearHistory() },
                 )
-                LazyColumn {
+                LazyColumn(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                ) {
                     items(history, key = { it }) { query ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                                .padding(vertical = 3.dp)
+                                .clip(RoundedCornerShape(ExpressiveCorners.Large))
+                                .background(MaterialTheme.colorScheme.surfaceContainer)
+                                .clickable { viewModel.useHistoryItem(query) }
+                                .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(Icons.Default.History, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(20.dp))
+                            Icon(
+                                imageVector = Icons.Default.History,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
                             Spacer(modifier = Modifier.width(12.dp))
                             Text(
                                 text = query,
                                 style = MaterialTheme.typography.bodyLarge,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(vertical = 4.dp),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
                             )
                             IconButton(onClick = { viewModel.useHistoryItem(query) }) {
-                                Icon(Icons.Default.Search, contentDescription = "Повторить", tint = TextSecondary)
+                                Icon(
+                                    imageVector = Icons.Default.NorthWest,
+                                    contentDescription = "Повторить",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
                             }
                         }
                     }
@@ -166,28 +209,26 @@ fun SearchScreen(
             }
 
             state.groups.isEmpty() -> {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    if (looksLikeUrl(state.query)) {
-                        EmptyState(
-                            icon = Icons.Default.Link,
-                            title = "Ссылка не дала результатов",
-                            subtitle = "Попробуйте прямой адрес файла, страницу с плеером или .m3u/.m3u8-плейлист",
-                        )
-                    } else {
-                        EmptyState(
-                            icon = Icons.Default.Search,
-                            title = "Ничего не найдено",
-                            subtitle = "Попробуйте другой запрос или вставьте ссылку на страницу с музыкой",
-                        )
-                    }
+                if (looksLikeUrl(state.query)) {
+                    EmptyState(
+                        icon = Icons.Default.Link,
+                        title = "Ссылка не дала результатов",
+                        subtitle = "Попробуйте прямой адрес файла, страницу с плеером или .m3u/.m3u8-плейлист",
+                    )
+                } else {
+                    EmptyState(
+                        icon = Icons.Default.Search,
+                        title = if (state.query.isBlank()) "Найдите любимую музыку" else "Ничего не найдено",
+                        subtitle = "Введите название трека, артиста или вставьте ссылку на страницу с музыкой",
+                    )
                 }
             }
 
             else -> {
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                ) {
                     state.groups.forEachIndexed { groupIndex, group ->
                         item(key = "header:$groupIndex") {
                             SectionHeader(
@@ -201,7 +242,7 @@ fun SearchScreen(
                             TrackRow(
                                 track = track,
                                 onClick = { onPlayAll(group.tracks, trackIndex) },
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
                                 subtitle = if (track.album != null) "${track.displayArtist} · ${track.displayAlbum}"
                                 else track.displayArtist,
                                 trailing = {

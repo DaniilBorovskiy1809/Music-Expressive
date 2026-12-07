@@ -1,7 +1,8 @@
 package com.expressive.music.ui.album
 
-import android.app.Application
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,11 +16,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -38,9 +43,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.expressive.music.data.model.Album
 import com.expressive.music.ui.components.Artwork
 import com.expressive.music.ui.components.EmptyState
-import com.expressive.music.ui.components.RoundPlayerButton
 import com.expressive.music.ui.components.TrackRow
-import com.expressive.music.ui.theme.TextSecondary
+import com.expressive.music.ui.theme.ExpressiveCorners
 
 @Composable
 fun AlbumScreen(
@@ -56,7 +60,7 @@ fun AlbumScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onBack) {
@@ -64,17 +68,13 @@ fun AlbumScreen(
             }
             Text(
                 text = "Альбом",
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
             )
         }
 
         if (state.loading) {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
             }
             return@Column
@@ -104,7 +104,7 @@ fun AlbumScreen(
                     track = track,
                     onClick = { viewModel.play(index) },
                     index = index,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
                 )
             }
         }
@@ -121,57 +121,85 @@ private fun AlbumHeader(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(ExpressiveCorners.ExtraLarge))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Artwork(url = album.artworkUri, size = 200.dp, cornerRadius = 14.dp)
-        Spacer(modifier = Modifier.height(16.dp))
+        Artwork(
+            url = album.artworkUri,
+            size = 200.dp,
+            cornerRadius = ExpressiveCorners.Large,
+        )
+        Spacer(modifier = Modifier.height(18.dp))
         Text(
             text = album.title,
             style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            fontWeight = FontWeight.Black,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = album.artist,
-            style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Text(
-            text = listOfNotNull(
-                if (trackCount > 0) "$trackCount трек(ов)" else null,
-                album.year?.toString(),
-            ).joinToString(" · "),
-            style = MaterialTheme.typography.bodySmall,
-            color = TextSecondary,
-        )
+        val meta = listOfNotNull(
+            if (trackCount > 0) "$trackCount трек(ов)" else null,
+            album.year?.toString(),
+        ).joinToString(" · ")
+        if (meta.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = meta,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(20.dp))
+
         Row(
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            RoundPlayerButton(
-                onClick = onShuffle,
-                icon = Icons.Default.Shuffle,
-                contentDescription = "Перемешать",
-                size = 52.dp,
-                background = MaterialTheme.colorScheme.surfaceVariant,
-                tint = MaterialTheme.colorScheme.primary,
-                iconSize = 24.dp,
-            )
-            RoundPlayerButton(
+            Button(
                 onClick = onPlay,
-                icon = Icons.Default.PlayArrow,
-                contentDescription = "Слушать",
-                size = 64.dp,
-                iconSize = 32.dp,
-            )
+                shape = CircleShape,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Слушать", style = MaterialTheme.typography.labelLarge)
+            }
+            FilledTonalButton(
+                onClick = onShuffle,
+                shape = CircleShape,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Shuffle,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Перемешать", style = MaterialTheme.typography.labelLarge)
+            }
         }
     }
 }

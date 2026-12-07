@@ -6,19 +6,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,11 +27,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.expressive.music.ui.LocalApp
-import com.expressive.music.ui.theme.TextSecondary
+import com.expressive.music.ui.theme.ExpressiveCorners
 
 /**
- * Мини-плеер над нижней навигацией — как в стриминговых сервисах:
- * обложка, трек, play/pause и кнопка «следующий».
+ * Floating M3 Expressive MiniPlayer dock:
+ * - 20dp tonal container (surfaceContainerHigh) with 8dp padding -> 12dp concentric artwork
+ * - Morphing Play/Pause button (circle <-> squircle)
+ * - Subtle WavyProgressIndicator at bottom edge
  */
 @Composable
 fun MiniPlayer(
@@ -46,67 +44,82 @@ fun MiniPlayer(
     val state by container.player.state.collectAsStateWithLifecycle()
     val track = state.current ?: return
 
+    val progress = state.durationMs.coerceAtLeast(1L).let {
+        (state.positionMs.toFloat() / it).coerceIn(0f, 1f)
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(ExpressiveCorners.LargeIncreased))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable(onClick = onOpen),
     ) {
-        LinearProgressIndicator(
-            progress = { state.durationMs.coerceAtLeast(1L).let { state.positionMs.toFloat() / it } },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(2.dp),
-            color = MaterialTheme.colorScheme.primary,
-            trackColor = MaterialTheme.colorScheme.surface,
-            drawStopIndicator = {},
-        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Artwork(url = track.artworkUri, size = 40.dp, cornerRadius = 6.dp)
-            Spacer(modifier = Modifier.width(10.dp))
+            Artwork(
+                url = track.artworkUri,
+                size = 44.dp,
+                cornerRadius = ExpressiveCorners.concentric(ExpressiveCorners.LargeIncreased, 8.dp),
+            )
+            Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = track.title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = track.displayArtist,
                     style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Icon(
-                imageVector = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(50))
-                    .clickable { container.player.togglePlayPause() }
-                    .padding(8.dp),
+            Spacer(modifier = Modifier.width(8.dp))
+            ExpressivePlayButton(
+                isPlaying = state.isPlaying,
+                onClick = { container.player.togglePlayPause() },
+                size = 42.dp,
+                iconSize = 22.dp,
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
             )
             Spacer(modifier = Modifier.width(4.dp))
-            Icon(
-                imageVector = Icons.Default.SkipNext,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurface,
+            Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(50))
-                    .clickable { container.player.next() }
-                    .padding(8.dp),
-            )
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .clickable { container.player.next() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.SkipNext,
+                    contentDescription = "Следующий трек",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
         }
+
+        WavyProgressIndicator(
+            progress = progress,
+            isAnimating = state.isPlaying,
+            strokeWidth = 2.5.dp,
+            amplitude = 1.6.dp,
+            wavelength = 20.dp,
+            activeColor = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+        )
     }
 }

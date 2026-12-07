@@ -9,7 +9,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,10 +37,10 @@ import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,11 +60,13 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.expressive.music.data.model.Album
 import com.expressive.music.data.model.Track
 import com.expressive.music.ui.components.Artwork
+import com.expressive.music.ui.components.Chip
 import com.expressive.music.ui.components.EmptyState
 import com.expressive.music.ui.components.SectionHeader
-import com.expressive.music.ui.theme.TextSecondary
-import kotlin.math.cos
-import kotlin.math.sin
+import com.expressive.music.ui.components.WavyProgressIndicator
+import com.expressive.music.ui.theme.ExpressiveCorners
+import com.expressive.music.ui.theme.ExpressiveMotion
+import com.expressive.music.ui.theme.HeroCookieShape
 
 @Composable
 fun HomeScreen(
@@ -86,53 +88,76 @@ fun HomeScreen(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 28.dp),
     ) {
+        // Editorial top header + M3 Expressive pill toggle
         item {
+            val offlineBg by animateColorAsState(
+                targetValue = if (state.offlineMode) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                animationSpec = ExpressiveMotion.fastEffects(),
+                label = "offlineBg",
+            )
+            val offlineFg by animateColorAsState(
+                targetValue = if (state.offlineMode) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                animationSpec = ExpressiveMotion.fastEffects(),
+                label = "offlineFg",
+            )
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 20.dp, end = 16.dp, top = 20.dp, bottom = 10.dp),
+                    .padding(start = 20.dp, end = 16.dp, top = 20.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (state.offlineMode) "Офлайн-режим · без интернета" else "Для вас",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (state.offlineMode) MaterialTheme.colorScheme.primary else TextSecondary,
+                        text = if (state.offlineMode) "Офлайн-режим" else "Для вас",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (state.offlineMode) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     )
                     Text(
                         text = "Expressive",
                         style = MaterialTheme.typography.displaySmall,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Black,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
                 Row(
                     modifier = Modifier
+                        .defaultMinSize(minHeight = 40.dp)
                         .clip(CircleShape)
-                        .background(
-                            if (state.offlineMode) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.surfaceVariant,
-                        )
+                        .background(offlineBg)
                         .clickable { viewModel.toggleOfflineMode() }
-                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
-                        imageVector = Icons.Default.WifiOff,
+                        imageVector = if (state.offlineMode) Icons.Default.WifiOff else Icons.Default.Wifi,
                         contentDescription = "Офлайн-режим",
-                        tint = if (state.offlineMode) MaterialTheme.colorScheme.onPrimary else TextSecondary,
+                        tint = offlineFg,
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (state.offlineMode) "Офлайн" else "Сеть",
+                        text = if (state.offlineMode) "Офлайн" else "В сети",
                         style = MaterialTheme.typography.labelLarge,
-                        color = if (state.offlineMode) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                        color = offlineFg,
                     )
                 }
             }
         }
 
-        // Баннер автообновления (если на GitHub есть новая версия)
+        // Update banner with WavyProgressIndicator
         state.availableUpdate?.let { update ->
             item {
                 UpdateBanner(
@@ -144,7 +169,7 @@ fun HomeScreen(
             }
         }
 
-        // Главный блок в стиле Яндекс Музыки — «Моя волна» (минимализм MD3 Expressive)
+        // Hero «Моя волна» card (32dp ExtraLargeIncreased, isolated 7-sided cookie play emblem)
         item {
             MyWaveHeroCard(
                 mood = state.waveMood,
@@ -158,9 +183,9 @@ fun HomeScreen(
             )
         }
 
-        // Коллекция «Для вас» (Микс дня, Любимое вперемешку, Открытия)
+        // Tonal «Для вас» bento row
         item {
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             ForYouRow(
                 hasDailyMix = state.dailyMix.isNotEmpty(),
                 hasFavorites = state.favorites.isNotEmpty(),
@@ -177,20 +202,22 @@ fun HomeScreen(
             )
         }
 
+        // Quick shortcuts
         item {
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
             QuickTiles(
                 modifier = Modifier.padding(horizontal = 16.dp),
                 onRoute = onRoute,
             )
         }
 
+        // Continue listening card
         state.lastPlayed?.let { last ->
             item {
                 ContinueCard(
                     track = last,
                     onClick = { viewModel.play(listOf(last)) },
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                 )
             }
         }
@@ -207,28 +234,46 @@ fun HomeScreen(
         }
 
         if (state.recent.isNotEmpty()) {
-            item { SectionHeader(title = "Вы недавно слушали", actionLabel = "Все", onAction = { onRoute("library") }) }
+            item {
+                SectionHeader(
+                    title = "Недавно слушали",
+                    actionLabel = "Все",
+                    onAction = { onRoute("library") },
+                )
+            }
             item {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(state.recent, key = { "recent:${it.id}" }) { track ->
-                        TrackCard(track = track, onClick = { viewModel.play(state.recent, state.recent.indexOf(track)) })
+                        TrackCard(
+                            track = track,
+                            onClick = { viewModel.play(state.recent, state.recent.indexOf(track)) },
+                        )
                     }
                 }
             }
         }
 
         if (state.favorites.isNotEmpty()) {
-            item { SectionHeader(title = "Любимые треки", actionLabel = "Все", onAction = { onRoute("library:0") }) }
+            item {
+                SectionHeader(
+                    title = "Любимые треки",
+                    actionLabel = "Все",
+                    onAction = { onRoute("library:0") },
+                )
+            }
             item {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(state.favorites, key = { "fav:${it.id}" }) { track ->
-                        TrackCard(track = track, onClick = { viewModel.play(state.favorites, state.favorites.indexOf(track)) })
+                        TrackCard(
+                            track = track,
+                            onClick = { viewModel.play(state.favorites, state.favorites.indexOf(track)) },
+                        )
                     }
                 }
             }
@@ -270,39 +315,41 @@ private fun UpdateBanner(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(ExpressiveCorners.LargeIncreased))
             .background(MaterialTheme.colorScheme.primaryContainer)
             .clickable(enabled = progress == null, onClick = onInstall)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 imageVector = Icons.Default.SystemUpdate,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(22.dp),
             )
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Доступно обновление $version",
                     style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
                 Text(
-                    text = if (progress != null) "Скачиваем APK… ${(progress * 100).toInt()}%" else "Нажмите, чтобы установить",
+                    text = if (progress != null) "Скачиваем APK… ${(progress * 100).toInt()}%"
+                    else "Нажмите, чтобы установить",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
                 )
             }
         }
         if (progress != null) {
-            Spacer(modifier = Modifier.height(8.dp))
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.2f),
+            Spacer(modifier = Modifier.height(10.dp))
+            WavyProgressIndicator(
+                progress = progress,
+                isAnimating = true,
+                activeColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.22f),
             )
         }
     }
@@ -316,13 +363,17 @@ private fun MyWaveHeroCard(
     onSelectMood: (WaveMood) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val accent = MaterialTheme.colorScheme.primary
+    val moodAccent by animateColorAsState(
+        targetValue = Color(mood.accentHex),
+        animationSpec = ExpressiveMotion.slowEffects(),
+        label = "waveMoodAccent",
+    )
     val infiniteTransition = rememberInfiniteTransition(label = "waveMotion")
     val pulse by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3600, easing = LinearEasing),
+            animation = tween(durationMillis = 4200, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse,
         ),
         label = "wavePulse",
@@ -331,28 +382,26 @@ private fun MyWaveHeroCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(28.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(28.dp)),
+            .clip(RoundedCornerShape(ExpressiveCorners.ExtraLargeIncreased))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
     ) {
-        // Минималистичное мягкое дыхание в тоне приложения
         Canvas(modifier = Modifier.matchParentSize()) {
-            val radius = size.width * (0.58f + 0.14f * pulse)
+            val radius = size.width * (0.62f + 0.12f * pulse)
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(accent.copy(alpha = 0.16f + 0.08f * pulse), Color.Transparent),
-                    center = Offset(size.width * 0.85f, size.height * 0.30f),
+                    colors = listOf(moodAccent.copy(alpha = 0.18f + 0.06f * pulse), Color.Transparent),
+                    center = Offset(size.width * 0.86f, size.height * 0.28f),
                     radius = radius,
                 ),
                 radius = radius,
-                center = Offset(size.width * 0.85f, size.height * 0.30f),
+                center = Offset(size.width * 0.86f, size.height * 0.28f),
             )
         }
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 20.dp, bottom = 16.dp),
+                .padding(top = 22.dp, bottom = 18.dp),
         ) {
             Row(
                 modifier = Modifier
@@ -362,25 +411,26 @@ private fun MyWaveHeroCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (mood == WaveMood.DEFAULT) "Моя волна" else "Моя волна · ${mood.label}",
+                        text = if (mood == WaveMood.DEFAULT) "Моя волна" else "Волна · ${mood.label}",
                         style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.ExtraBold,
+                        fontWeight = FontWeight.Black,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = mood.subtitle,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
 
                 Spacer(modifier = Modifier.width(12.dp))
 
+                // Isolated M3 Expressive 7-sided scalloped cookie Hero FAB (anti-cookie-spam compliant)
                 Box(
                     modifier = Modifier
-                        .size(56.dp)
-                        .clip(CircleShape)
+                        .size(64.dp)
+                        .clip(HeroCookieShape)
                         .background(MaterialTheme.colorScheme.primary)
                         .clickable(enabled = !loading, onClick = onPlayWave),
                     contentAlignment = Alignment.Center,
@@ -396,38 +446,24 @@ private fun MyWaveHeroCard(
                             imageVector = Icons.Default.PlayArrow,
                             contentDescription = "Запустить Мою волну",
                             tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(30.dp),
+                            modifier = Modifier.size(32.dp),
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
-            // Минималистичные MD3-чипы настроения
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(WaveMood.entries) { item ->
-                    val selected = item == mood
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(
-                                if (selected) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.surfaceContainerHighest,
-                            )
-                            .clickable { onSelectMood(item) }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                    ) {
-                        Text(
-                            text = item.label,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (selected) MaterialTheme.colorScheme.onPrimary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Chip(
+                        label = item.label,
+                        selected = item == mood,
+                        onClick = { onSelectMood(item) },
+                    )
                 }
             }
         }
@@ -447,14 +483,45 @@ private fun ForYouRow(
         val title: String,
         val subtitle: String,
         val icon: ImageVector,
+        val containerColor: Color,
+        val contentColor: Color,
         val onClick: () -> Unit,
     )
 
+    val scheme = MaterialTheme.colorScheme
     val mixes = listOf(
-        MixTile("Микс дня", if (hasDailyMix) "Собрано для вас" else "Свежая подборка", Icons.Default.AutoAwesome, onDailyMix),
-        MixTile("Любимое", if (hasFavorites) "Вперемешку" else "Ваши лайки", Icons.Default.Favorite, onFavoritesShuffle),
-        MixTile("Открытия", "Новые треки", Icons.Default.Shuffle, onDiscovery),
-        MixTile("Ночной эфир", "Спокойный ритм", Icons.Default.PlayArrow, onNightWave),
+        MixTile(
+            "Микс дня",
+            if (hasDailyMix) "Собрано для вас" else "Свежая подборка",
+            Icons.Default.AutoAwesome,
+            scheme.primaryContainer,
+            scheme.onPrimaryContainer,
+            onDailyMix,
+        ),
+        MixTile(
+            "Любимое",
+            if (hasFavorites) "Вперемешку" else "Ваши лайки",
+            Icons.Default.Favorite,
+            scheme.secondaryContainer,
+            scheme.onSecondaryContainer,
+            onFavoritesShuffle,
+        ),
+        MixTile(
+            "Открытия",
+            "Новые треки",
+            Icons.Default.Shuffle,
+            scheme.tertiaryContainer,
+            scheme.onTertiaryContainer,
+            onDiscovery,
+        ),
+        MixTile(
+            "Ночной эфир",
+            "Спокойный ритм",
+            Icons.Default.PlayArrow,
+            scheme.surfaceContainerHigh,
+            scheme.onSurface,
+            onNightWave,
+        ),
     )
 
     LazyRow(
@@ -464,11 +531,10 @@ private fun ForYouRow(
         items(mixes) { mix ->
             Column(
                 modifier = Modifier
-                    .width(142.dp)
-                    .height(96.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
+                    .width(148.dp)
+                    .height(104.dp)
+                    .clip(RoundedCornerShape(ExpressiveCorners.LargeIncreased))
+                    .background(mix.containerColor)
                     .clickable(onClick = mix.onClick)
                     .padding(14.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
@@ -476,22 +542,22 @@ private fun ForYouRow(
                 Icon(
                     imageVector = mix.icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
+                    tint = mix.contentColor,
+                    modifier = Modifier.size(22.dp),
                 )
                 Column {
                     Text(
                         text = mix.title,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = mix.contentColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = mix.subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
+                        color = mix.contentColor.copy(alpha = 0.78f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -513,31 +579,39 @@ private fun QuickTiles(modifier: Modifier = Modifier, onRoute: (String) -> Unit)
         tiles.chunked(2).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 row.forEach { (label, icon, route) ->
-                    Box(
+                    Row(
                         modifier = Modifier
                             .weight(1f)
-                            .height(54.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .height(58.dp)
+                            .clip(RoundedCornerShape(ExpressiveCorners.Large))
+                            .background(MaterialTheme.colorScheme.surfaceContainer)
                             .clickable { onRoute(route) }
-                            .padding(horizontal = 12.dp),
-                        contentAlignment = Alignment.CenterStart,
+                            .padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(ExpressiveCorners.concentric(ExpressiveCorners.Large, 8.dp)))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                            contentAlignment = Alignment.Center,
+                        ) {
                             Icon(
                                 imageVector = icon,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp),
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.titleSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
                         }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
@@ -550,41 +624,55 @@ private fun ContinueCard(track: Track, onClick: () -> Unit, modifier: Modifier =
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.primary)
+            .clip(RoundedCornerShape(ExpressiveCorners.ExtraLarge))
+            .background(MaterialTheme.colorScheme.primaryContainer)
             .clickable(onClick = onClick)
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Artwork(url = track.artworkUri, size = 56.dp, cornerRadius = 10.dp)
+        Artwork(
+            url = track.artworkUri,
+            size = 56.dp,
+            cornerRadius = ExpressiveCorners.concentric(ExpressiveCorners.ExtraLarge, 12.dp),
+        )
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = "Продолжить слушать",
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.75f),
+                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
             )
             Text(
                 text = track.title,
                 style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onPrimary,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = track.displayArtist,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f),
+                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Icon(
-            imageVector = Icons.Default.PlayArrow,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onPrimary,
-            modifier = Modifier.size(28.dp),
-        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primary),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Default.PlayArrow,
+                contentDescription = "Продолжить",
+                tint = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.size(24.dp),
+            )
+        }
     }
 }
 
@@ -592,27 +680,36 @@ private fun ContinueCard(track: Track, onClick: () -> Unit, modifier: Modifier =
 private fun TrackCard(track: Track, onClick: () -> Unit) {
     Column(
         modifier = Modifier
-            .width(124.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surface)
+            .width(132.dp)
+            .clip(RoundedCornerShape(ExpressiveCorners.LargeIncreased))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
             .clickable(onClick = onClick)
-            .padding(10.dp),
+            .padding(8.dp),
     ) {
-        Artwork(url = track.artworkUri, size = 104.dp, cornerRadius = 8.dp)
+        Artwork(
+            url = track.artworkUri,
+            size = 116.dp,
+            cornerRadius = ExpressiveCorners.concentric(ExpressiveCorners.LargeIncreased, 8.dp),
+        )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = track.title,
             style = MaterialTheme.typography.titleSmall,
-            maxLines = 2,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 2.dp),
         )
         Text(
             text = track.displayArtist,
             style = MaterialTheme.typography.bodySmall,
-            color = TextSecondary,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 2.dp),
         )
+        Spacer(modifier = Modifier.height(2.dp))
     }
 }
 
@@ -620,25 +717,35 @@ private fun TrackCard(track: Track, onClick: () -> Unit) {
 private fun AlbumCard(album: Album, onClick: () -> Unit) {
     Column(
         modifier = Modifier
-            .width(136.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .width(142.dp)
+            .clip(RoundedCornerShape(ExpressiveCorners.LargeIncreased))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
             .clickable(onClick = onClick)
             .padding(8.dp),
     ) {
-        Artwork(url = album.artworkUri, size = 120.dp, cornerRadius = 8.dp)
+        Artwork(
+            url = album.artworkUri,
+            size = 126.dp,
+            cornerRadius = ExpressiveCorners.concentric(ExpressiveCorners.LargeIncreased, 8.dp),
+        )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = album.title,
             style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 2.dp),
         )
         Text(
             text = album.artist,
             style = MaterialTheme.typography.bodySmall,
-            color = TextSecondary,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 2.dp),
         )
+        Spacer(modifier = Modifier.height(2.dp))
     }
 }
