@@ -96,7 +96,7 @@ class DownloadWorker(
                 e.message ?: e.javaClass.simpleName,
                 System.currentTimeMillis(),
             )
-            if (runAttemptTime < 60_000) Result.retry() else Result.failure()
+            if (runAttemptCount < 3) Result.retry() else Result.failure()
         }
     }
 

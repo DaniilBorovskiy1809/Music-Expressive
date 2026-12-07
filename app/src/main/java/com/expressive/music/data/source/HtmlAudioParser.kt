@@ -158,7 +158,7 @@ object HtmlAudioParser {
                     .mapNotNull { key ->
                         when (val v = element[key]) {
                             is JsonPrimitive -> v.contentOrNull
-                            is JsonArray -> v.firstOrNull() as? JsonPrimitive
+                            is JsonArray -> (v.firstOrNull() as? JsonPrimitive)?.contentOrNull
                             else -> null
                         }
                     }

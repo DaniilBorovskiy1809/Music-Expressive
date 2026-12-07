@@ -75,7 +75,7 @@ object Http {
             val source = response.body?.source() ?: throw IOException("Пустой ответ от $url")
             val buffer = okio.Buffer()
             source.request(maxBytes + 1)
-            buffer.write(source.buffer, 0, minOf(maxBytes, source.buffer.size))
+            buffer.write(source.buffer, minOf(maxBytes, source.buffer.size))
             return buffer.readUtf8()
         }
     }

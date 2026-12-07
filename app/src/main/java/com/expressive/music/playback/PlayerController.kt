@@ -199,7 +199,7 @@ class PlayerController(context: Context) {
 
     private fun sync() {
         val c = controller ?: return
-        val items = c.mediaItems
+        val items = (0 until c.mediaItemCount).map { c.getMediaItemAt(it) }
         val queue = items.mapNotNull { TrackCodec.fromMediaItem(it) }
         val index = c.currentMediaItemIndex
         val current = items.getOrNull(index)?.let { TrackCodec.fromMediaItem(it) }

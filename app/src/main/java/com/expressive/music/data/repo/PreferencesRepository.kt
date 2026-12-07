@@ -20,14 +20,14 @@ class PreferencesRepository(private val context: Context) {
 
     private val keyLastTrack = stringPreferencesKey("last_track")
 
-    val lastPlayed: Flow<Track?> = settingsStore.data
+    val lastPlayed: Flow<Track?> = context.settingsStore.data
         .map { prefs -> prefs[keyLastTrack]?.let { TrackCodec.decode(it) } }
 
     suspend fun lastPlayedOnce(): Track? = lastPlayed.first()
 
     suspend fun saveLastPlayed(track: Track) {
         runCatching {
-            settingsStore.edit { prefs ->
+            context.settingsStore.edit { prefs ->
                 prefs[keyLastTrack] = Http.json.encodeToString(Track.serializer(), track)
             }
         }

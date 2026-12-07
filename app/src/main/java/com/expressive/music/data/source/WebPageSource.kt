@@ -116,7 +116,7 @@ class WebPageSource : MusicSource {
             source.request(limit + 1)
             val buffer = okio.Buffer()
             val toRead = minOf(limit, source.buffer.size)
-            buffer.write(source.buffer, 0, toRead)
+            buffer.write(source.buffer, toRead)
             return type to buffer.readUtf8()
         }
     }
