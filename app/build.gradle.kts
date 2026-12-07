@@ -20,14 +20,23 @@ android {
         applicationId = "com.expressive.music"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "2.2.0"
+        versionCode = 7
+        versionName = "2.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
     }
 
     signingConfigs {
+        getByName("debug") {
+            val ciKeystore = file("ci-debug.p12")
+            if (ciKeystore.exists()) {
+                storeFile = ciKeystore
+                storePassword = "expressive"
+                keyAlias = "expressive"
+                keyPassword = "expressive"
+            }
+        }
         if (releaseKeystorePath != null) {
             create("release") {
                 storeFile = file(releaseKeystorePath)

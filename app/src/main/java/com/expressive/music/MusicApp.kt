@@ -18,9 +18,17 @@ class MusicApp : Application() {
         super.onCreate()
         container = AppContainer(this)
 
-        // запоминаем, что слушали, для блока «Продолжить» на главном экране
+        // прогреваем флаг видимости локальных файлов устройства
+        appScope.launch {
+            container.preferences.showLocalDeviceMusic.collect { }
+        }
+
+        // запоминаем последний трек и ведём статистику прослушиваний
         container.player.onTrackChanged = { track ->
-            appScope.launch { container.preferences.saveLastPlayed(track) }
+            appScope.launch {
+                container.preferences.saveLastPlayed(track)
+                container.preferences.recordPlay(track)
+            }
         }
     }
 }

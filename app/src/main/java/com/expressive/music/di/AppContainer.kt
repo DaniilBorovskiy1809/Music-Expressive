@@ -31,7 +31,9 @@ class AppContainer(context: Context) {
 
     val database: MusicDatabase = MusicDatabase.get(appContext)
 
-    val localSource: LocalSource = LocalSource(appContext)
+    val preferences: PreferencesRepository = PreferencesRepository(appContext)
+
+    val localSource: LocalSource = LocalSource(appContext) { preferences.showLocalDeviceMusicCached }
 
     val ytMusicSource: YouTubeMusicSource = YouTubeMusicSource()
 
@@ -63,8 +65,6 @@ class AppContainer(context: Context) {
     val downloads: DownloadRepository = DownloadRepository(appContext, database)
 
     val history: SearchHistoryRepository = SearchHistoryRepository(database.history())
-
-    val preferences: PreferencesRepository = PreferencesRepository(appContext)
 
     val player: PlayerController = PlayerController(appContext)
 

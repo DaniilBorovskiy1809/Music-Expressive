@@ -19,13 +19,16 @@ import kotlinx.coroutines.withContext
  * Источник «Устройство»: всё аудио из MediaStore, включая файлы,
  * скачанные самим приложением (Music/Expressive).
  */
-class LocalSource(private val context: Context) : MusicSource {
+class LocalSource(
+    private val context: Context,
+    private val isEnabled: () -> Boolean = { false },
+) : MusicSource {
 
     override val id: String = "local"
     override val title: String = "Устройство"
 
     override val isAvailable: Boolean
-        get() = hasPermission()
+        get() = isEnabled() && hasPermission()
 
     private fun hasPermission(): Boolean {
         val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
@@ -53,7 +56,7 @@ class LocalSource(private val context: Context) : MusicSource {
     private val sortOrder = "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
 
     override suspend fun search(query: String, limit: Int): List<Track> = withContext(Dispatchers.IO) {
-        if (!hasPermission()) return@withContext emptyList()
+        if (!isAvailable) return@withContext emptyList()
         val like = "%${query.trim()}%"
         load(
             selection = "$selection AND (${MediaStore.Audio.Media.TITLE} LIKE ? OR " +
@@ -66,17 +69,17 @@ class LocalSource(private val context: Context) : MusicSource {
     override suspend fun resolveUrl(url: String): List<Track> = emptyList()
 
     suspend fun recent(limit: Int = 20): List<Track> = withContext(Dispatchers.IO) {
-        if (!hasPermission()) return@withContext emptyList()
+        if (!isAvailable) return@withContext emptyList()
         load(orderBy = "${MediaStore.Audio.Media.DATE_ADDED} DESC", limit = limit)
     }
 
     suspend fun all(limit: Int = 5000): List<Track> = withContext(Dispatchers.IO) {
-        if (!hasPermission()) return@withContext emptyList()
+        if (!isAvailable) return@withContext emptyList()
         load(limit = limit)
     }
 
     suspend fun byIds(ids: List<Long>): List<Track> = withContext(Dispatchers.IO) {
-        if (!hasPermission() || ids.isEmpty()) return@withContext emptyList()
+        if (!isAvailable || ids.isEmpty()) return@withContext emptyList()
         load(
             selection = "${MediaStore.Audio.Media._ID} IN (${ids.joinToString(",")})",
             selectionArgs = null,
@@ -85,7 +88,7 @@ class LocalSource(private val context: Context) : MusicSource {
     }
 
     suspend fun tracksOfAlbum(albumId: Long): List<Track> = withContext(Dispatchers.IO) {
-        if (!hasPermission()) return@withContext emptyList()
+        if (!isAvailable) return@withContext emptyList()
         load(
             selection = "$selection AND ${MediaStore.Audio.Media.ALBUM_ID} = ?",
             selectionArgs = selectionArgs + albumId.toString(),

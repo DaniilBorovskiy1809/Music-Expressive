@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -37,6 +38,7 @@ import com.expressive.music.ui.library.LibraryTab
 import com.expressive.music.ui.player.PlayerScreen
 import com.expressive.music.ui.playlist.PlaylistScreen
 import com.expressive.music.ui.search.SearchScreen
+import com.expressive.music.ui.settings.SettingsScreen
 import com.expressive.music.ui.theme.TextSecondary
 import com.expressive.music.util.decodeArg
 import com.expressive.music.util.encodeArg
@@ -45,6 +47,7 @@ object Routes {
     const val HOME = "home"
     const val SEARCH = "search"
     const val LIBRARY = "library/{tabIndex}"
+    const val SETTINGS = "settings"
     const val ALBUM = "album/{albumKey}"
     const val PLAYLIST = "playlist/{playlistId}"
     const val PLAYER = "player"
@@ -121,6 +124,10 @@ fun AppRoot(
                 )
             }
 
+            composable(Routes.SETTINGS) {
+                SettingsScreen()
+            }
+
             composable(
                 route = Routes.LIBRARY,
                 arguments = listOf(navArgument("tabIndex") { type = NavType.IntType }),
@@ -177,6 +184,7 @@ private fun BottomBar(navController: NavHostController, currentRoute: String?) {
         NavItem(Routes.HOME, "Главная", Icons.Default.Home),
         NavItem(Routes.SEARCH, "Поиск", Icons.Default.Search),
         NavItem("library/{tabIndex}", "Медиатека", Icons.Default.LibraryMusic),
+        NavItem(Routes.SETTINGS, "Настройки", Icons.Default.Settings),
     )
 
     NavigationBar(
