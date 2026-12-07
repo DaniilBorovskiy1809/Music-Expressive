@@ -35,6 +35,8 @@ data class PlayerUiState(
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     val queue: List<Track> = emptyList(),
     val queueIndex: Int = -1,
+    val playbackSpeed: Float = 1f,
+    val sleepTimerRemainingMs: Long? = null,
     val error: String? = null,
 ) {
     val hasTrack: Boolean get() = current != null
@@ -55,6 +57,8 @@ class PlayerController(context: Context) {
 
     private var controller: MediaController? = null
     private var positionJob: Job? = null
+    private var sleepTimerJob: Job? = null
+    private var sleepTimerEndMs: Long? = null
     var onTrackChanged: ((Track) -> Unit)? = null
 
     private val listener = object : Player.Listener {
@@ -193,6 +197,57 @@ class PlayerController(context: Context) {
     fun stop() {
         controller?.stop()
         sync()
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 2.0f)
+        controller?.setPlaybackSpeed(clamped)
+        _state.update { it.copy(playbackSpeed = clamped) }
+    }
+
+    fun cyclePlaybackSpeed() {
+        val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+        val current = _state.value.playbackSpeed
+        val next = speeds.firstOrNull { it > current + 0.05f } ?: speeds.first()
+        setPlaybackSpeed(next)
+    }
+
+    /** Устанавливает таймер сна на [minutes] минут (null или 0 — выключить). */
+    fun setSleepTimer(minutes: Int?) {
+        sleepTimerJob?.cancel()
+        if (minutes == null || minutes <= 0) {
+            sleepTimerEndMs = null
+            _state.update { it.copy(sleepTimerRemainingMs = null) }
+            return
+        }
+        val endMs = System.currentTimeMillis() + minutes * 60_000L
+        sleepTimerEndMs = endMs
+        _state.update { it.copy(sleepTimerRemainingMs = minutes * 60_000L) }
+        sleepTimerJob = scope.launch {
+            while (isActive) {
+                val remaining = (endMs - System.currentTimeMillis()).coerceAtLeast(0L)
+                if (remaining == 0L) {
+                    controller?.pause()
+                    sleepTimerEndMs = null
+                    _state.update { it.copy(sleepTimerRemainingMs = null) }
+                    break
+                }
+                _state.update { it.copy(sleepTimerRemainingMs = remaining) }
+                delay(1000L)
+            }
+        }
+    }
+
+    fun cycleSleepTimer() {
+        val options = listOf(15, 30, 45, 60)
+        val rem = _state.value.sleepTimerRemainingMs
+        val next = if (rem == null) {
+            options.first()
+        } else {
+            val remMin = (rem / 60_000L).toInt()
+            options.firstOrNull { it > remMin + 2 }
+        }
+        setSleepTimer(next)
     }
 
     // ------------------------------------------------------------- internals

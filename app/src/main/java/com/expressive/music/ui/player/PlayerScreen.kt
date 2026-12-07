@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -338,6 +339,31 @@ fun PlayerScreen(
                     selected = tab == PlayerTab.QUEUE,
                     onClick = { tab = PlayerTab.QUEUE },
                 )
+                PlayerTabButton(
+                    icon = Icons.Default.Bedtime,
+                    label = state.sleepTimerRemainingMs?.let { formatDuration(it) } ?: "Сон",
+                    selected = state.sleepTimerRemainingMs != null,
+                    onClick = { viewModel.controller.cycleSleepTimer() },
+                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { viewModel.controller.cyclePlaybackSpeed() }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = "${state.playbackSpeed}x",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (state.playbackSpeed != 1f) Accent else TextSecondary,
+                    )
+                    Text(
+                        text = "Скорость",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (state.playbackSpeed != 1f) Accent else TextSecondary,
+                    )
+                }
             }
         }
     }
