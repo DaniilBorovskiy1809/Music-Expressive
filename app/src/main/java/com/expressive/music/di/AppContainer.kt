@@ -13,7 +13,6 @@ import com.expressive.music.data.source.FeedSource
 import com.expressive.music.data.source.ITunesSource
 import com.expressive.music.data.source.LocalSource
 import com.expressive.music.data.source.MusicSource
-import com.expressive.music.data.source.RadioSource
 import com.expressive.music.data.source.SourceRegistry
 import com.expressive.music.data.source.WebPageSource
 import com.expressive.music.playback.PlayerController
@@ -30,15 +29,16 @@ class AppContainer(context: Context) {
 
     val localSource: LocalSource = LocalSource(appContext)
 
-    val radioSource: RadioSource = RadioSource()
+    val itunesSource: ITunesSource = ITunesSource()
+
+    val archiveSource: ArchiveSource = ArchiveSource()
 
     val sources: List<MusicSource> = listOf(
         localSource,
         WebPageSource(),
-        ArchiveSource(),
-        radioSource,
+        archiveSource,
         FeedSource(),
-        ITunesSource(),
+        itunesSource,
     )
 
     val registry: SourceRegistry = SourceRegistry(sources)

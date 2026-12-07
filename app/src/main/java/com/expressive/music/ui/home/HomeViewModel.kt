@@ -14,13 +14,67 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+enum class WaveMood(
+    val label: String,
+    val subtitle: String,
+    val query: String,
+    val accentHex: Long,
+    val secondaryHex: Long,
+) {
+    DEFAULT(
+        label = "Моя волна",
+        subtitle = "Подстраивается под ваш вкус",
+        query = "indie electronic pop",
+        accentHex = 0xFFFFCC00,
+        secondaryHex = 0xFFFF5E3A,
+    ),
+    ENERGETIC(
+        label = "Бодрое",
+        subtitle = "Энергия и драйв",
+        query = "upbeat dance rock workout",
+        accentHex = 0xFFFF4D6D,
+        secondaryHex = 0xFFFF9E00,
+    ),
+    CHILL(
+        label = "Спокойное",
+        subtitle = "Мягкий ритм и уют",
+        query = "lofi chillout ambient",
+        accentHex = 0xFF31E08B,
+        secondaryHex = 0xFF00B4D8,
+    ),
+    FOCUS(
+        label = "Для работы",
+        subtitle = "Без лишних слов",
+        query = "instrumental synthwave focus",
+        accentHex = 0xFF7B61FF,
+        secondaryHex = 0xFF00D2FF,
+    ),
+    NIGHT(
+        label = "Ночь",
+        subtitle = "Ночной город и неон",
+        query = "night drive dream pop retrowave",
+        accentHex = 0xFF4CC9F0,
+        secondaryHex = 0xFF4361EE,
+    ),
+    DISCOVERY(
+        label = "Незнакомое",
+        subtitle = "Новые имена и открытия",
+        query = "alternative indie acoustic",
+        accentHex = 0xFFFF6B35,
+        secondaryHex = 0xFF9B5DE5,
+    ),
+}
+
 data class HomeState(
     val loading: Boolean = true,
+    val waveMood: WaveMood = WaveMood.DEFAULT,
+    val waveLoading: Boolean = false,
+    val waveTracks: List<Track> = emptyList(),
+    val dailyMix: List<Track> = emptyList(),
     val lastPlayed: Track? = null,
     val recent: List<Track> = emptyList(),
     val favorites: List<Track> = emptyList(),
     val albums: List<Album> = emptyList(),
-    val radio: List<Track> = emptyList(),
     val hasLocalMusic: Boolean = false,
     val error: String? = null,
 )
@@ -45,21 +99,86 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     val recent = container.library.recent(16)
                     val favorites = container.library.favorites().first().take(16)
                     val albums = container.library.albums().take(16)
-                    val radio = container.radioSource.top(8)
-                    val localCount = container.localSource.all(1).size
-                    HomeState(
+                    val localAll = container.localSource.all(40)
+                    val enrichedRecent = container.library.enrich(recent)
+
+                    val dailyMix = buildList {
+                        addAll(favorites)
+                        addAll(enrichedRecent)
+                        addAll(localAll)
+                    }.distinctBy { it.id }.shuffled().take(20)
+
+                    _state.value.copy(
                         loading = false,
+                        dailyMix = dailyMix,
                         lastPlayed = lastPlayed,
-                        recent = container.library.enrich(recent),
+                        recent = enrichedRecent,
                         favorites = favorites,
                         albums = albums,
-                        radio = radio,
-                        hasLocalMusic = localCount > 0,
+                        hasLocalMusic = localAll.isNotEmpty(),
                     )
                 }
             }
             _state.value = result.getOrElse {
-                HomeState(loading = false, error = it.message ?: "Не удалось загрузить данные")
+                _state.value.copy(loading = false, error = it.message ?: "Не удалось загрузить данные")
+            }
+        }
+    }
+
+    fun selectMood(mood: WaveMood) {
+        if (_state.value.waveMood == mood) return
+        _state.value = _state.value.copy(waveMood = mood)
+    }
+
+    /** Запускает «Мою волну» в стиле Яндекс Музыки: смешивает библиотеку и онлайн-открытия по настроению. */
+    fun startMyWave(mood: WaveMood = _state.value.waveMood) {
+        viewModelScope.launch {
+            _state.value = _state.value.copy(waveMood = mood, waveLoading = true, error = null)
+            val tracks = runCatching {
+                withContext(Dispatchers.IO) {
+                    val current = _state.value
+                    val seedArtist = current.favorites.firstOrNull()?.artist
+                        ?: current.recent.firstOrNull()?.artist
+                        ?: current.lastPlayed?.artist
+
+                    val onlineQuery = if (mood == WaveMood.DEFAULT && !seedArtist.isNullOrBlank()) {
+                        seedArtist
+                    } else {
+                        mood.query
+                    }
+
+                    val online = runCatching {
+                        container.itunesSource.search(onlineQuery, limit = 18)
+                    }.getOrDefault(emptyList())
+
+                    val archive = if (online.size < 8) {
+                        runCatching { container.archiveSource.search(mood.query, limit = 10) }
+                            .getOrDefault(emptyList())
+                    } else {
+                        emptyList()
+                    }
+
+                    val pool = buildList {
+                        if (mood != WaveMood.DISCOVERY) {
+                            addAll(current.favorites.shuffled().take(8))
+                            addAll(current.recent.shuffled().take(6))
+                        }
+                        addAll(online)
+                        addAll(archive)
+                    }.distinctBy { it.id }.shuffled()
+
+                    pool
+                }
+            }.getOrDefault(emptyList())
+
+            _state.value = _state.value.copy(
+                waveLoading = false,
+                waveTracks = tracks,
+                error = if (tracks.isEmpty()) "Не удалось собрать волну — проверьте сеть или добавьте треки" else null,
+            )
+
+            if (tracks.isNotEmpty()) {
+                container.player.playAll(tracks, 0, shuffle = false)
             }
         }
     }

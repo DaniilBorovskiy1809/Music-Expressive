@@ -12,7 +12,7 @@
     <string name="home_continue">Продолжить слушать</string>
     <string name="home_favorites">Любимые треки</string>
     <string name="home_albums">Альбомы</string>
-    <string name="home_radio">Радио в эфире</string>
+    <string name="home_wave">Моя волна</string>
     <string name="home_recent">Недавнее</string>
     <string name="home_download_app">Скачать приложение</string>
 
@@ -76,7 +76,6 @@
     <string name="source_local">Устройство</string>
     <string name="source_web">Веб-парсер</string>
     <string name="source_archive">Архив</string>
-    <string name="source_radio">Радио</string>
     <string name="source_feed">Подкасты / RSS</string>
     <string name="source_itunes">iTunes</string>
 </resources>

@@ -1,5 +1,7 @@
 package com.expressive.music.ui.player
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -180,8 +182,10 @@ fun PlayerScreen(
                 }
 
                 PlayerTab.LYRICS -> LyricsPanel(
+                    trackId = track.id,
                     lyricsState = lyricsState,
                     positionMs = state.positionMs,
+                    onSeek = { viewModel.controller.seekTo(it) },
                     onRetry = { viewModel.loadLyrics(force = true) },
                     onSave = { viewModel.saveLyricsLocally() },
                 )
@@ -390,101 +394,167 @@ private fun PlayerTabButton(
 
 @Composable
 private fun LyricsPanel(
+    trackId: String,
     lyricsState: LyricsUiState,
     positionMs: Long,
+    onSeek: (Long) -> Unit,
     onRetry: () -> Unit,
     onSave: () -> Unit,
 ) {
     val lyrics = lyricsState.lyrics
     val listState = rememberLazyListState()
 
-    when {
-        lyricsState.loading -> {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                CircularProgressIndicator(color = Accent)
-                Spacer(modifier = Modifier.height(12.dp))
-                Text("Ищем текст…", color = TextSecondary)
-            }
-        }
+    // Фирменная цветная карточка текстов в стиле Spotify
+    val palettes = listOf(
+        Color(0xFF1D4D3E) to Color(0xFF0E2921),
+        Color(0xFF2C3E6B) to Color(0xFF141E38),
+        Color(0xFF5A2A4A) to Color(0xFF2B1224),
+        Color(0xFF593D1E) to Color(0xFF2B1C0D),
+        Color(0xFF1D4A5A) to Color(0xFF0E252E),
+    )
+    val paletteIndex = (trackId.hashCode() and 0x7fffffff) % palettes.size
+    val (bgTop, bgBottom) = palettes[paletteIndex]
 
-        lyrics == null || lyrics.text.isBlank() -> {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Text("Текст не найден", style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Он появится здесь, как только будет найден",
-                    color = TextSecondary,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                Text(
-                    text = "Поиск заново",
-                    color = Accent,
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 6.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(Brush.verticalGradient(listOf(bgTop, bgBottom))),
+    ) {
+        when {
+            lyricsState.loading -> {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    CircularProgressIndicator(color = Color.White)
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text("Ищем синхронизированный текст…", color = Color.White.copy(alpha = 0.8f))
+                }
+            }
+
+            lyrics == null || lyrics.text.isBlank() -> {
+                Column(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onRetry)
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                )
-            }
-        }
-
-        else -> {
-            val currentIndex = lyrics.indexAt(positionMs)
-            LaunchedEffect(currentIndex) {
-                if (currentIndex >= 0 && lyrics.synced.isNotEmpty()) {
-                    listState.animateScrollToItem((currentIndex - 2).coerceAtLeast(0))
-                }
-            }
-            LazyColumn(
-                state = listState,
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                if (lyrics.isSynced) {
-                    itemsIndexed(lyrics.synced) { index, line ->
-                        val active = index == currentIndex
-                        Text(
-                            text = line.text,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                            color = if (active) Accent else TextSecondary,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(
-                                    if (active) Color.White.copy(alpha = 0.06f) else Color.Transparent
-                                )
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
-                    }
-                } else {
-                    item {
-                        Text(
-                            text = lyrics.plain.orEmpty(),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
-                    }
-                }
-                item {
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
                     Text(
-                        text = if (lyrics.isSynced) "Сохранить текст локально" else "Без таймкодов · сохранить локально",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Accent,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onSave)
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        text = "Текст не найден",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
                     )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Попробуйте повторить поиск — проверяем встроенные теги, lrclib и lyrics.ovh",
+                        color = Color.White.copy(alpha = 0.72f),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Spacer(modifier = Modifier.height(18.dp))
+                    Text(
+                        text = "Искать заново",
+                        color = Color.Black,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White)
+                            .clickable(onClick = onRetry)
+                            .padding(horizontal = 20.dp, vertical = 10.dp),
+                    )
+                }
+            }
+
+            else -> {
+                val currentIndex = lyrics.indexAt(positionMs)
+                LaunchedEffect(currentIndex) {
+                    if (currentIndex >= 0 && lyrics.synced.isNotEmpty()) {
+                        listState.animateScrollToItem((currentIndex - 2).coerceAtLeast(0))
+                    }
+                }
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 22.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    if (lyrics.isSynced) {
+                        itemsIndexed(lyrics.synced) { index, line ->
+                            val isActive = index == currentIndex
+                            val isPast = currentIndex >= 0 && index < currentIndex
+                            val targetColor = when {
+                                isActive -> Color.White
+                                isPast -> Color.White.copy(alpha = 0.36f)
+                                else -> Color.White.copy(alpha = 0.68f)
+                            }
+                            val lineColor by animateColorAsState(
+                                targetValue = targetColor,
+                                animationSpec = tween(220),
+                                label = "lyricLineColor",
+                            )
+                            Text(
+                                text = line.text,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
+                                color = lineColor,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onSeek(line.timeMs) }
+                                    .padding(vertical = 2.dp),
+                            )
+                        }
+                    } else {
+                        item {
+                            Text(
+                                text = lyrics.plain.orEmpty(),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White.copy(alpha = 0.92f),
+                            )
+                        }
+                    }
+
+                    item {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = if (lyrics.isSynced) "Сохранить .lrc" else "Сохранить текст",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.Black,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color.White.copy(alpha = 0.9f))
+                                    .clickable(onClick = onSave)
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                            )
+                            Text(
+                                text = "Обновить",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color.White.copy(alpha = 0.16f))
+                                    .clickable(onClick = onRetry)
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                            )
+                            Spacer(modifier = Modifier.weight(1f))
+                            Text(
+                                text = lyrics.source,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.55f),
+                            )
+                        }
+                    }
                 }
             }
         }
