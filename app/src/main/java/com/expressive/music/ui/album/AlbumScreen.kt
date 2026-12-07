@@ -1,6 +1,7 @@
 package com.expressive.music.ui.album
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,6 +51,7 @@ import com.expressive.music.ui.theme.ExpressiveCorners
 fun AlbumScreen(
     albumKey: String,
     onBack: () -> Unit,
+    onArtistClick: (String) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: AlbumViewModel = viewModel(),
 ) {
@@ -97,6 +99,11 @@ fun AlbumScreen(
                     trackCount = state.tracks.size,
                     onPlay = { viewModel.play(0) },
                     onShuffle = { viewModel.play(0, shuffle = true) },
+                    onArtistClick = {
+                        if (album.artist.isNotBlank() && album.artist != "—") {
+                            onArtistClick(album.artist)
+                        }
+                    },
                 )
             }
             itemsIndexed(state.tracks, key = { _, track -> track.id }) { index, track ->
@@ -117,6 +124,7 @@ private fun AlbumHeader(
     trackCount: Int,
     onPlay: () -> Unit,
     onShuffle: () -> Unit,
+    onArtistClick: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -146,9 +154,13 @@ private fun AlbumHeader(
         Text(
             text = album.artist,
             style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = MaterialTheme.colorScheme.primary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable(onClick = onArtistClick)
+                .padding(horizontal = 10.dp, vertical = 4.dp),
         )
         val meta = listOfNotNull(
             if (trackCount > 0) "$trackCount трек(ов)" else null,

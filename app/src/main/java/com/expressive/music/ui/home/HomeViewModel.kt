@@ -7,9 +7,12 @@ import com.expressive.music.BuildConfig
 import com.expressive.music.MusicApp
 import com.expressive.music.data.model.Album
 import com.expressive.music.data.model.Track
+import com.expressive.music.data.model.TrackKeys
 import com.expressive.music.data.update.AppUpdater
 import com.expressive.music.data.update.UpdateInfo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,52 +30,60 @@ enum class WaveMood(
     DEFAULT(
         label = "Моя волна",
         subtitle = "Подстраивается под ваш вкус",
-        query = "indie electronic pop",
-        accentHex = 0xFFFFCC00,
-        secondaryHex = 0xFFFF5E3A,
+        query = "indie electronic pop hits",
+        accentHex = 0xFF4BF2A1,
+        secondaryHex = 0xFF7B61FF,
     ),
     ENERGETIC(
         label = "Бодрое",
         subtitle = "Энергия и драйв",
         query = "upbeat dance rock workout",
-        accentHex = 0xFFFF4D6D,
-        secondaryHex = 0xFFFF9E00,
+        accentHex = 0xFFFF5E7E,
+        secondaryHex = 0xFFFF9E3D,
     ),
     CHILL(
         label = "Спокойное",
         subtitle = "Мягкий ритм и уют",
-        query = "lofi chillout ambient",
-        accentHex = 0xFF31E08B,
-        secondaryHex = 0xFF00B4D8,
+        query = "lofi chillout ambient soul",
+        accentHex = 0xFF38E8B0,
+        secondaryHex = 0xFF2CB5E8,
     ),
     FOCUS(
         label = "Для работы",
         subtitle = "Без лишних слов",
-        query = "instrumental synthwave focus",
-        accentHex = 0xFF7B61FF,
-        secondaryHex = 0xFF00D2FF,
+        query = "instrumental synthwave deep focus",
+        accentHex = 0xFF8C73FF,
+        secondaryHex = 0xFF38BDF8,
     ),
     NIGHT(
         label = "Ночь",
         subtitle = "Ночной город и неон",
         query = "night drive dream pop retrowave",
         accentHex = 0xFF4CC9F0,
-        secondaryHex = 0xFF4361EE,
+        secondaryHex = 0xFF5A67F2,
     ),
     DISCOVERY(
         label = "Незнакомое",
         subtitle = "Новые имена и открытия",
-        query = "alternative indie acoustic",
-        accentHex = 0xFFFF6B35,
-        secondaryHex = 0xFF9B5DE5,
+        query = "alternative indie electronic discovery",
+        accentHex = 0xFFFF7A45,
+        secondaryHex = 0xFFB066FF,
     ),
+}
+
+enum class WaveCharacter(val label: String) {
+    FAMILIAR("Знакомое"),
+    BALANCED("Баланс"),
+    NEW("Новое"),
 }
 
 data class HomeState(
     val loading: Boolean = true,
     val offlineMode: Boolean = false,
     val waveMood: WaveMood = WaveMood.DEFAULT,
+    val waveCharacter: WaveCharacter = WaveCharacter.BALANCED,
     val waveLoading: Boolean = false,
+    val waveActive: Boolean = false,
     val waveTracks: List<Track> = emptyList(),
     val dailyMix: List<Track> = emptyList(),
     val lastPlayed: Track? = null,
@@ -141,17 +152,19 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val result = runCatching {
                 withContext(Dispatchers.IO) {
                     val lastPlayed = container.preferences.lastPlayedOnce()
-                    val recent = container.library.recent(16)
+                    val allLibrary = container.library.allTracks()
+                    val recent = container.library.recent(16).ifEmpty { allLibrary.take(16) }
                     val favorites = container.library.favorites().first().take(16)
                     val albums = container.library.albums().take(16)
-                    val localAll = container.localSource.all(40)
                     val enrichedRecent = container.library.enrich(recent)
 
-                    val dailyMix = buildList {
-                        addAll(favorites)
-                        addAll(enrichedRecent)
-                        addAll(localAll)
-                    }.distinctBy { it.id }.shuffled().take(20)
+                    val dailyMix = interleaveByArtist(
+                        buildList {
+                            addAll(favorites)
+                            addAll(enrichedRecent)
+                            addAll(allLibrary.take(30))
+                        }.distinctBy { it.lyricsKey }.shuffled()
+                    ).take(24)
 
                     _state.value.copy(
                         loading = false,
@@ -160,7 +173,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         recent = enrichedRecent,
                         favorites = favorites,
                         albums = albums,
-                        hasLocalMusic = localAll.isNotEmpty(),
+                        hasLocalMusic = allLibrary.isNotEmpty(),
                     )
                 }
             }
@@ -172,69 +185,118 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectMood(mood: WaveMood) {
         if (_state.value.waveMood == mood) return
-        _state.value = _state.value.copy(waveMood = mood)
+        _state.value = _state.value.copy(waveMood = mood, waveActive = false)
     }
 
-    /** Запускает «Мою волну» в стиле Яндекс Музыки: смешивает библиотеку и онлайн-открытия по настроению. */
-    fun startMyWave(mood: WaveMood = _state.value.waveMood) {
+    fun selectCharacter(character: WaveCharacter) {
+        if (_state.value.waveCharacter == character) return
+        _state.value = _state.value.copy(waveCharacter = character, waveActive = false)
+    }
+
+    /**
+     * Персональная «Моя волна»:
+     * - Учитывает топ-артистов из статистики, избранное, медиатеку, настроение и характер (Знакомое / Баланс / Новое).
+     * - Ищет полноценные треки параллельно в Tidal + YouTube Music (без 30-секундных превью).
+     * - Убирает дубли и чередует исполнителей, чтобы один артист не шёл дважды подряд.
+     */
+    fun startMyWave(
+        mood: WaveMood = _state.value.waveMood,
+        character: WaveCharacter = _state.value.waveCharacter,
+    ) {
         viewModelScope.launch {
-            _state.value = _state.value.copy(waveMood = mood, waveLoading = true, error = null)
+            _state.value = _state.value.copy(
+                waveMood = mood,
+                waveCharacter = character,
+                waveLoading = true,
+                error = null,
+            )
+
             val tracks = runCatching {
                 withContext(Dispatchers.IO) {
                     val current = _state.value
-                    val localPool = buildList {
-                        addAll(current.favorites.filter { it.isLocal })
-                        addAll(current.recent.filter { it.isLocal })
-                        addAll(container.localSource.all(60))
-                    }.distinctBy { it.id }.shuffled()
+                    val allLibrary = container.library.allTracks()
+                    val offlinePool = allLibrary.filter { it.isLocal }.distinctBy { it.lyricsKey }.shuffled()
 
                     if (current.offlineMode) {
-                        return@withContext localPool
+                        return@withContext interleaveByArtist(offlinePool)
                     }
 
-                    val seedArtist = current.favorites.firstOrNull()?.artist
-                        ?: current.recent.firstOrNull()?.artist
-                        ?: current.lastPlayed?.artist
-
-                    val onlineQuery = if (mood == WaveMood.DEFAULT && !seedArtist.isNullOrBlank()) {
-                        seedArtist
-                    } else {
-                        mood.query
+                    val stats = container.preferences.stats.first()
+                    val tasteArtists = buildList {
+                        addAll(stats.topArtists.map { it.first })
+                        addAll(current.favorites.map { it.artist })
+                        addAll(allLibrary.map { it.artist })
+                        current.lastPlayed?.artist?.let { add(it) }
                     }
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() && it != "Неизвестный исполнитель" && it != "<unknown>" }
+                        .distinctBy { TrackKeys.normalize(it) }
+                        .shuffled()
 
-                    val ytTracks = runCatching {
-                        container.ytMusicSource.search(onlineQuery, limit = 10)
-                    }.getOrDefault(emptyList())
-
-                    val online = if (ytTracks.size >= 5) {
-                        ytTracks
-                    } else {
-                        ytTracks + runCatching {
-                            container.itunesSource.search(onlineQuery, limit = 14)
-                        }.getOrDefault(emptyList())
-                    }
-
-                    val archive = if (online.size < 8) {
-                        runCatching { container.archiveSource.search(mood.query, limit = 10) }
-                            .getOrDefault(emptyList())
-                    } else {
-                        emptyList()
-                    }
-
-                    buildList {
-                        if (mood != WaveMood.DISCOVERY) {
-                            addAll(current.favorites.shuffled().take(8))
-                            addAll(current.recent.shuffled().take(6))
-                            addAll(localPool.take(6))
+                    val seedQueries = buildList {
+                        if (mood == WaveMood.DEFAULT && tasteArtists.isNotEmpty()) {
+                            tasteArtists.take(2).forEach { add(it) }
+                            add("${tasteArtists.first()} mix")
+                        } else if (mood != WaveMood.DISCOVERY && character != WaveCharacter.NEW && tasteArtists.isNotEmpty()) {
+                            add(mood.query)
+                            add("${tasteArtists.first()} ${mood.query.substringBefore(' ')}")
+                        } else {
+                            add(mood.query)
                         }
-                        addAll(online)
-                        addAll(archive)
-                    }.distinctBy { it.id }.shuffled()
+                    }.distinct().take(3)
+
+                    val tidalSource = container.sources.firstOrNull { it.id == "tidal" }
+                    val onlinePool = coroutineScope {
+                        val jobs = seedQueries.flatMap { q ->
+                            listOf(
+                                async {
+                                    runCatching { container.ytMusicSource.search(q, limit = 10) }
+                                        .getOrDefault(emptyList())
+                                },
+                                async {
+                                    runCatching { tidalSource?.search(q, limit = 10).orEmpty() }
+                                        .getOrDefault(emptyList())
+                                },
+                            )
+                        }
+                        jobs.flatMap { it.await() }
+                    }.distinctBy { it.lyricsKey }.shuffled()
+
+                    val familiarPool = buildList {
+                        addAll(current.favorites.shuffled())
+                        addAll(allLibrary.shuffled())
+                    }.distinctBy { it.lyricsKey }
+                    val knownKeys = familiarPool.map { it.lyricsKey }.toSet()
+
+                    val freshOnline = onlinePool.filterNot { it.lyricsKey in knownKeys }
+
+                    val combined = when {
+                        mood == WaveMood.DISCOVERY || character == WaveCharacter.NEW -> {
+                            (freshOnline.ifEmpty { onlinePool }).take(30)
+                        }
+                        character == WaveCharacter.FAMILIAR -> {
+                            (familiarPool.take(18) + freshOnline.take(8)).distinctBy { it.lyricsKey }
+                        }
+                        else -> {
+                            (familiarPool.take(10) + freshOnline.take(18)).distinctBy { it.lyricsKey }
+                        }
+                    }
+
+                    val fallback = if (combined.size < 6) {
+                        val arch = runCatching { container.archiveSource.search(mood.query, limit = 10) }
+                            .getOrDefault(emptyList())
+                        (combined + onlinePool + arch + familiarPool).distinctBy { it.lyricsKey }
+                    } else {
+                        combined
+                    }
+
+                    interleaveByArtist(fallback.shuffled()).take(32)
                 }
             }.getOrDefault(emptyList())
 
             _state.value = _state.value.copy(
                 waveLoading = false,
+                waveActive = tracks.isNotEmpty(),
                 waveTracks = tracks,
                 error = if (tracks.isEmpty()) "Не удалось собрать волну — проверьте сеть или добавьте треки" else null,
             )
@@ -247,6 +309,32 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun play(tracks: List<Track>, index: Int = 0, shuffle: Boolean = false) {
         if (tracks.isEmpty()) return
+        _state.value = _state.value.copy(waveActive = false)
         container.player.playAll(tracks, index, shuffle)
+    }
+
+    companion object {
+        /**
+         * Чередует треки разных исполнителей, чтобы один артист не звучал дважды подряд,
+         * сохраняя разнообразие и естественный поток «Моей волны».
+         */
+        fun interleaveByArtist(tracks: List<Track>): List<Track> {
+            if (tracks.size <= 2) return tracks
+            val remaining = tracks.toMutableList()
+            val result = ArrayList<Track>(tracks.size)
+            var lastArtistKey: String? = null
+
+            while (remaining.isNotEmpty()) {
+                val nextIdx = remaining.indexOfFirst { track ->
+                    val key = TrackKeys.normalize(track.artist)
+                    key.isBlank() || key != lastArtistKey
+                }.takeIf { it >= 0 } ?: 0
+
+                val chosen = remaining.removeAt(nextIdx)
+                result.add(chosen)
+                lastArtistKey = TrackKeys.normalize(chosen.artist).takeIf { it.isNotBlank() }
+            }
+            return result
+        }
     }
 }

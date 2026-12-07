@@ -115,6 +115,7 @@ private enum class PlayerTab(val label: String, val icon: ImageVector) {
 @Composable
 fun PlayerScreen(
     onBack: () -> Unit,
+    onArtistClick: (String) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: PlayerViewModel = viewModel(),
 ) {
@@ -439,9 +440,14 @@ fun PlayerScreen(
                             Text(
                                 text = track.displayArtist,
                                 style = MaterialTheme.typography.bodyLarge,
-                                color = Color.White.copy(alpha = 0.74f),
+                                color = Color.White.copy(alpha = 0.78f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(ExpressiveCorners.Small))
+                                    .clickable(enabled = track.artist.isNotBlank()) {
+                                        onArtistClick(track.artist)
+                                    },
                             )
                         }
                         Spacer(modifier = Modifier.width(12.dp))

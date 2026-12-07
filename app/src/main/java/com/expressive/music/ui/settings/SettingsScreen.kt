@@ -67,6 +67,7 @@ private enum class SettingsTab { SETTINGS, STATS }
 
 @Composable
 fun SettingsScreen(
+    onArtistClick: (String) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: SettingsViewModel = viewModel(),
 ) {
@@ -337,7 +338,10 @@ fun SettingsScreen(
             } else {
                 if (state.stats.topArtists.isNotEmpty()) {
                     item {
-                        TopArtistsCard(artists = state.stats.topArtists)
+                        TopArtistsCard(
+                            artists = state.stats.topArtists,
+                            onArtistClick = onArtistClick,
+                        )
                     }
                 }
                 if (state.stats.topTracks.isNotEmpty()) {
@@ -419,7 +423,10 @@ private fun HeroMetric(value: String, label: String) {
 }
 
 @Composable
-private fun TopArtistsCard(artists: List<Pair<String, Int>>) {
+private fun TopArtistsCard(
+    artists: List<Pair<String, Int>>,
+    onArtistClick: (String) -> Unit,
+) {
     val maxCount = artists.maxOfOrNull { it.second }?.coerceAtLeast(1) ?: 1
     Column(
         modifier = Modifier
@@ -427,7 +434,7 @@ private fun TopArtistsCard(artists: List<Pair<String, Int>>) {
             .clip(RoundedCornerShape(ExpressiveCorners.ExtraLarge))
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
             text = "Топ исполнителей",
@@ -436,7 +443,14 @@ private fun TopArtistsCard(artists: List<Pair<String, Int>>) {
         )
         artists.forEachIndexed { idx, (artist, count) ->
             val fraction = (count.toFloat() / maxCount.toFloat()).coerceIn(0.08f, 1f)
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(ExpressiveCorners.Medium))
+                    .clickable { onArtistClick(artist) }
+                    .padding(vertical = 4.dp, horizontal = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Search
@@ -51,6 +52,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,14 +63,19 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.expressive.music.data.model.Album
 import com.expressive.music.data.model.Track
+import com.expressive.music.ui.LocalApp
 import com.expressive.music.ui.components.Artwork
 import com.expressive.music.ui.components.Chip
+import com.expressive.music.ui.components.ConnectedButtonGroup
+import com.expressive.music.ui.components.ConnectedGroupItem
 import com.expressive.music.ui.components.EmptyState
 import com.expressive.music.ui.components.SectionHeader
 import com.expressive.music.ui.components.WavyProgressIndicator
 import com.expressive.music.ui.theme.ExpressiveCorners
 import com.expressive.music.ui.theme.ExpressiveMotion
 import com.expressive.music.ui.theme.HeroCookieShape
+import kotlin.math.PI
+import kotlin.math.sin
 
 @Composable
 fun HomeScreen(
@@ -169,15 +178,33 @@ fun HomeScreen(
             }
         }
 
-        // Hero «Моя волна» card (32dp ExtraLargeIncreased, isolated 7-sided cookie play emblem)
+        // Hero «Моя волна» card (32dp ExtraLargeIncreased, living harmonic sine-wave ribbons + character selector)
         item {
+            val container = LocalApp.current
+            val playerState = container?.player?.state?.collectAsStateWithLifecycle()?.value
+            val isWavePlaying = state.waveActive && playerState?.isPlaying == true
+            val nowPlayingTitle = if (state.waveActive) playerState?.current?.title else null
+
             MyWaveHeroCard(
                 mood = state.waveMood,
+                character = state.waveCharacter,
                 loading = state.waveLoading,
-                onPlayWave = { viewModel.startMyWave(state.waveMood) },
+                isWavePlaying = isWavePlaying,
+                nowPlayingTitle = nowPlayingTitle,
+                onPlayWave = {
+                    if (state.waveActive && playerState?.current != null) {
+                        container.player.togglePlayPause()
+                    } else {
+                        viewModel.startMyWave(state.waveMood, state.waveCharacter)
+                    }
+                },
                 onSelectMood = { mood ->
                     viewModel.selectMood(mood)
-                    viewModel.startMyWave(mood)
+                    viewModel.startMyWave(mood, state.waveCharacter)
+                },
+                onSelectCharacter = { character ->
+                    viewModel.selectCharacter(character)
+                    viewModel.startMyWave(state.waveMood, character)
                 },
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             )
@@ -358,25 +385,39 @@ private fun UpdateBanner(
 @Composable
 private fun MyWaveHeroCard(
     mood: WaveMood,
+    character: WaveCharacter,
     loading: Boolean,
+    isWavePlaying: Boolean,
+    nowPlayingTitle: String?,
     onPlayWave: () -> Unit,
     onSelectMood: (WaveMood) -> Unit,
+    onSelectCharacter: (WaveCharacter) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val moodAccent by animateColorAsState(
+    val moodPrimary by animateColorAsState(
         targetValue = Color(mood.accentHex),
         animationSpec = ExpressiveMotion.slowEffects(),
-        label = "waveMoodAccent",
+        label = "waveMoodPrimary",
+    )
+    val moodSecondary by animateColorAsState(
+        targetValue = Color(mood.secondaryHex),
+        animationSpec = ExpressiveMotion.slowEffects(),
+        label = "waveMoodSecondary",
     )
     val infiniteTransition = rememberInfiniteTransition(label = "waveMotion")
-    val pulse by infiniteTransition.animateFloat(
+    val phase by infiniteTransition.animateFloat(
         initialValue = 0f,
-        targetValue = 1f,
+        targetValue = (2.0 * PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 4200, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
+            animation = tween(durationMillis = if (isWavePlaying) 2800 else 5600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
         ),
-        label = "wavePulse",
+        label = "wavePhase",
+    )
+    val characterItems = listOf(
+        ConnectedGroupItem(WaveCharacter.FAMILIAR.name, WaveCharacter.FAMILIAR.label),
+        ConnectedGroupItem(WaveCharacter.BALANCED.name, WaveCharacter.BALANCED.label),
+        ConnectedGroupItem(WaveCharacter.NEW.name, WaveCharacter.NEW.label),
     )
 
     Box(
@@ -385,17 +426,51 @@ private fun MyWaveHeroCard(
             .clip(RoundedCornerShape(ExpressiveCorners.ExtraLargeIncreased))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh),
     ) {
+        // Living multi-layered harmonic sine-wave ribbons + ambient glow
         Canvas(modifier = Modifier.matchParentSize()) {
-            val radius = size.width * (0.62f + 0.12f * pulse)
+            val glowRadius = size.width * 0.72f
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(moodAccent.copy(alpha = 0.18f + 0.06f * pulse), Color.Transparent),
-                    center = Offset(size.width * 0.86f, size.height * 0.28f),
-                    radius = radius,
+                    colors = listOf(moodPrimary.copy(alpha = 0.24f), Color.Transparent),
+                    center = Offset(size.width * 0.84f, size.height * 0.24f),
+                    radius = glowRadius,
                 ),
-                radius = radius,
-                center = Offset(size.width * 0.86f, size.height * 0.28f),
+                radius = glowRadius,
+                center = Offset(size.width * 0.84f, size.height * 0.24f),
             )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(moodSecondary.copy(alpha = 0.18f), Color.Transparent),
+                    center = Offset(size.width * 0.16f, size.height * 0.78f),
+                    radius = glowRadius * 0.8f,
+                ),
+                radius = glowRadius * 0.8f,
+                center = Offset(size.width * 0.16f, size.height * 0.78f),
+            )
+
+            // 3 smooth harmonic wave ribbons
+            val waveConfigs = listOf(
+                Triple(0.32f, 14.dp.toPx(), moodPrimary.copy(alpha = if (isWavePlaying) 0.32f else 0.18f)),
+                Triple(0.42f, 10.dp.toPx(), moodSecondary.copy(alpha = if (isWavePlaying) 0.28f else 0.14f)),
+                Triple(0.50f, 7.dp.toPx(), moodPrimary.copy(alpha = if (isWavePlaying) 0.20f else 0.10f)),
+            )
+            waveConfigs.forEachIndexed { idx, (yFrac, amp, color) ->
+                val path = Path()
+                val baseY = size.height * yFrac
+                val freq = (1.6f + idx * 0.45f) * (2f * PI.toFloat() / size.width.coerceAtLeast(1f))
+                val phaseOffset = phase * (1f + idx * 0.35f) + idx * 1.3f
+                var x = 0f
+                while (x <= size.width) {
+                    val y = baseY + sin(x * freq - phaseOffset) * amp
+                    if (x == 0f) path.moveTo(x, y) else path.lineTo(x, y)
+                    x += 8f
+                }
+                drawPath(
+                    path = path,
+                    color = color,
+                    style = Stroke(width = (3.5f - idx * 0.7f).dp.toPx(), cap = StrokeCap.Round),
+                )
+            }
         }
 
         Column(
@@ -418,15 +493,22 @@ private fun MyWaveHeroCard(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = mood.subtitle,
+                        text = if (!nowPlayingTitle.isNullOrBlank()) {
+                            (if (isWavePlaying) "Играет · " else "Пауза · ") + nowPlayingTitle
+                        } else {
+                            mood.subtitle
+                        },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isWavePlaying) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
 
                 Spacer(modifier = Modifier.width(12.dp))
 
-                // Isolated M3 Expressive 7-sided scalloped cookie Hero FAB (anti-cookie-spam compliant)
+                // Isolated M3 Expressive 7-sided scalloped cookie Hero FAB
                 Box(
                     modifier = Modifier
                         .size(64.dp)
@@ -443,8 +525,8 @@ private fun MyWaveHeroCard(
                         )
                     } else {
                         Icon(
-                            imageVector = Icons.Default.PlayArrow,
-                            contentDescription = "Запустить Мою волну",
+                            imageVector = if (isWavePlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (isWavePlaying) "Пауза" else "Запустить Мою волну",
                             tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(32.dp),
                         )
@@ -452,8 +534,26 @@ private fun MyWaveHeroCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
+            // Wave character selector (Знакомое / Баланс / Новое)
+            ConnectedButtonGroup(
+                items = characterItems,
+                selectedId = character.name,
+                onSelect = { id ->
+                    WaveCharacter.entries.firstOrNull { it.name == id }?.let(onSelectCharacter)
+                },
+                showCheckmark = false,
+                activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.78f),
+                inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Mood chips
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

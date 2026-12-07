@@ -35,6 +35,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.expressive.music.ui.LocalApp
 import com.expressive.music.ui.album.AlbumScreen
+import com.expressive.music.ui.artist.ArtistScreen
 import com.expressive.music.ui.components.MiniPlayer
 import com.expressive.music.ui.home.HomeScreen
 import com.expressive.music.ui.library.LibraryScreen
@@ -53,11 +54,13 @@ object Routes {
     const val LIBRARY = "library/{tabIndex}"
     const val SETTINGS = "settings"
     const val ALBUM = "album/{albumKey}"
+    const val ARTIST = "artist/{artistName}"
     const val PLAYLIST = "playlist/{playlistId}"
     const val PLAYER = "player"
 
     fun library(tabIndex: Int = 0) = "library/$tabIndex"
     fun album(albumKey: String) = "album/${encodeArg(albumKey)}"
+    fun artist(artistName: String) = "artist/${encodeArg(artistName)}"
     fun playlist(id: Long) = "playlist/$id"
 }
 
@@ -145,7 +148,9 @@ fun AppRoot(
             }
 
             composable(Routes.SETTINGS) {
-                SettingsScreen()
+                SettingsScreen(
+                    onArtistClick = { artist -> navController.navigate(Routes.artist(artist)) },
+                )
             }
 
             composable(
@@ -155,6 +160,7 @@ fun AppRoot(
                 val tabIndex = entry.arguments?.getInt("tabIndex") ?: 0
                 LibraryScreen(
                     onAlbumClick = { album -> navController.navigate(Routes.album(album.key)) },
+                    onArtistClick = { artist -> navController.navigate(Routes.artist(artist.name)) },
                     onPlaylistClick = { id -> navController.navigate(Routes.playlist(id)) },
                     onNeedPermission = onRequestPermissions,
                     initialTab = LibraryTab.entries.getOrElse(tabIndex) { LibraryTab.TRACKS },
@@ -168,6 +174,18 @@ fun AppRoot(
                 AlbumScreen(
                     albumKey = decodeArg(entry.arguments?.getString("albumKey").orEmpty()),
                     onBack = { navController.popBackStack() },
+                    onArtistClick = { artist -> navController.navigate(Routes.artist(artist)) },
+                )
+            }
+
+            composable(
+                route = Routes.ARTIST,
+                arguments = listOf(navArgument("artistName") { type = NavType.StringType }),
+            ) { entry ->
+                ArtistScreen(
+                    artistName = decodeArg(entry.arguments?.getString("artistName").orEmpty()),
+                    onBack = { navController.popBackStack() },
+                    onAlbumClick = { album -> navController.navigate(Routes.album(album.key)) },
                 )
             }
 
@@ -202,7 +220,12 @@ fun AppRoot(
                     )
                 },
             ) {
-                PlayerScreen(onBack = { navController.popBackStack() })
+                PlayerScreen(
+                    onBack = { navController.popBackStack() },
+                    onArtistClick = { artist ->
+                        navController.navigate(Routes.artist(artist))
+                    },
+                )
             }
         }
     }

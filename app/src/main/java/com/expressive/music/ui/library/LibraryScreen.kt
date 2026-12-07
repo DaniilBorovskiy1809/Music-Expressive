@@ -80,6 +80,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun LibraryScreen(
     onAlbumClick: (Album) -> Unit,
+    onArtistClick: (Artist) -> Unit,
     onPlaylistClick: (Long) -> Unit,
     onNeedPermission: () -> Unit,
     initialTab: LibraryTab = LibraryTab.TRACKS,
@@ -222,20 +223,23 @@ fun LibraryScreen(
 
                     LibraryTab.ARTISTS -> {
                         if (state.artists.isEmpty()) {
-                            EmptyState(icon = Icons.Default.Person, title = "Исполнителей пока нет")
+                            EmptyState(
+                                icon = Icons.Default.Person,
+                                title = "Исполнителей пока нет",
+                                subtitle = "Добавляйте треки в избранное, плейлисты или скачивайте — карточки артистов появятся здесь",
+                            )
                         } else {
-                            LazyColumn(
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(2),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 items(state.artists, key = { it.name }) { artist ->
-                                    ArtistRow(
+                                    ArtistGridCard(
                                         artist = artist,
-                                        onClick = {
-                                            val tracks = state.tracksOf(artist)
-                                            viewModel.play(tracks, 0)
-                                        },
+                                        onClick = { onArtistClick(artist) },
                                     )
                                 }
                             }
@@ -447,33 +451,56 @@ private fun AlbumGridCard(album: Album, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ArtistRow(artist: Artist, onClick: () -> Unit) {
-    Row(
+private fun ArtistGridCard(artist: Artist, onClick: () -> Unit) {
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(ExpressiveCorners.Large))
+            .clip(RoundedCornerShape(ExpressiveCorners.LargeIncreased))
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Artwork(url = artist.artworkUri, size = 48.dp, cornerRadius = 24.dp)
-        Spacer(modifier = Modifier.width(14.dp))
-        Column {
-            Text(
-                text = artist.name,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = "${artist.trackCount} трек(ов)",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        Box(
+            modifier = Modifier
+                .size(88.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (artist.artworkUri.isNullOrBlank()) {
+                Icon(
+                    imageVector = Icons.Default.Person,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(40.dp),
+                )
+            } else {
+                AsyncImage(
+                    model = artist.artworkUri,
+                    contentDescription = artist.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            text = artist.name,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = "${artist.trackCount} трек(ов)",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
     }
 }
 
