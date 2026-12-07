@@ -17,6 +17,9 @@ object Http {
     const val USER_AGENT =
         "ExpressiveMusic/1.0 (Android; open music client; +https://github.com/)"
 
+    const val BROWSER_USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
     val json: Json = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -34,12 +37,41 @@ object Http {
             .followRedirects(true)
             .followSslRedirects(true)
             .addInterceptor { chain ->
-                chain.proceed(
-                    chain.request().newBuilder()
-                        .header("User-Agent", USER_AGENT)
-                        .header("Accept", "*/*")
-                        .build()
-                )
+                val original = chain.request()
+                val builder = original.newBuilder()
+                if (original.header("User-Agent") == null) {
+                    builder.header("User-Agent", USER_AGENT)
+                }
+                if (original.header("Accept") == null) {
+                    builder.header("Accept", "*/*")
+                }
+                chain.proceed(builder.build())
+            }
+            .build()
+    }
+
+    /** Клиент для скачивания аудиофайлов: без 90-секундного callTimeout и с браузерным User-Agent. */
+    val downloadClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .writeTimeout(120, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .addInterceptor { chain ->
+                val original = chain.request()
+                val builder = original.newBuilder()
+                if (original.header("User-Agent") == null) {
+                    builder.header("User-Agent", BROWSER_USER_AGENT)
+                }
+                if (original.header("Accept") == null) {
+                    builder.header("Accept", "*/*")
+                }
+                if (original.header("Accept-Encoding") == null) {
+                    builder.header("Accept-Encoding", "identity")
+                }
+                chain.proceed(builder.build())
             }
             .build()
     }

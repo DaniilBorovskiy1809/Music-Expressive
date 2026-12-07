@@ -29,25 +29,65 @@ class LibraryRepository(
     private val covers: CoverStore,
 ) {
 
-    /** Всё, что слушаем: файлы устройства + сохранённые из источников. */
+    /** Всё, что слушаем: файлы устройства + сохранённые и скачанные треки. */
     suspend fun allTracks(): List<Track> {
         val localTracks = local.all()
         val localIds = localTracks.map { it.id }.toSet()
+        val completedDownloads = db.downloads().completed()
+            .filter { !it.localUri.isNullOrBlank() }
+        val downloadedById = completedDownloads.associateBy { it.trackId }
+
         val saved = db.savedTracks().getAll()
             .filterNot { it.id in localIds }
-            .map { it.toDomain() }
-        return enrich(localTracks + saved)
+            .map { entity ->
+                val domain = entity.toDomain()
+                val dl = downloadedById[domain.id]
+                if (dl?.localUri != null) {
+                    domain.copy(playbackUri = dl.localUri, isLocal = true)
+                } else {
+                    domain
+                }
+            }
+        val savedIds = saved.map { it.id }.toSet()
+
+        val downloadOnly = completedDownloads
+            .filterNot { it.trackId in localIds || it.trackId in savedIds }
+            .map { dl ->
+                Track(
+                    id = dl.trackId,
+                    title = dl.title,
+                    artist = dl.artist,
+                    album = dl.album,
+                    artworkUri = dl.artworkUri,
+                    playbackUri = dl.localUri.orEmpty(),
+                    sourceId = "downloads",
+                    sourceName = "Загрузки",
+                    isLocal = true,
+                )
+            }
+
+        return enrich(localTracks + saved + downloadOnly)
     }
 
     suspend fun recent(limit: Int = 20): List<Track> = enrich(local.recent(limit))
 
-    suspend fun albums(): List<Album> = local.albumsOf(local.all())
+    suspend fun albums(): List<Album> = local.albumsOf(allTracks())
 
-    suspend fun artists(): List<Artist> = local.artistsOf(local.all())
+    suspend fun artists(): List<Artist> = local.artistsOf(allTracks())
 
     suspend fun tracksOfAlbum(albumKey: String): List<Track> {
-        val albumId = albumKey.substringAfter("local:", "").toLongOrNull() ?: return emptyList()
-        return enrich(local.tracksOfAlbum(albumId))
+        if (albumKey.startsWith("local:")) {
+            val albumId = albumKey.substringAfter("local:", "").toLongOrNull()
+            if (albumId != null) {
+                val localItems = local.tracksOfAlbum(albumId)
+                if (localItems.isNotEmpty()) return enrich(localItems)
+            }
+        }
+        return allTracks().filter { track ->
+            track.albumKey == albumKey ||
+                (!track.album.isNullOrBlank() &&
+                    LocalSource.syntheticAlbumKey(track.album, track.artist) == albumKey)
+        }
     }
 
     suspend fun searchLocal(query: String, limit: Int = 200): List<Track> = enrich(local.search(query, limit))

@@ -11,17 +11,22 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.expressive.music.MusicApp
 import com.expressive.music.data.db.DownloadEntity
+import com.expressive.music.data.db.SavedTrackEntity
 import com.expressive.music.data.net.Http
 import com.expressive.music.data.source.NewPipeBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
+import okhttp3.Response
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
+import java.io.OutputStream
 
 /**
- * Скачивание трека в Music/Expressive через MediaStore:
- * на Android 10+ без разрешений, ниже — через публичную директорию.
+ * Скачивание трека в Music/Expressive через MediaStore (с резервным сохранением в память приложения).
+ * Использует Http.downloadClient (браузерный User-Agent, без 90-секундного callTimeout)
+ * и автоматическое обновление устаревших lazy-ссылок YouTube/Tidal/SoundCloud при 403/410.
  */
 class DownloadWorker(
     context: Context,
@@ -42,56 +47,108 @@ class DownloadWorker(
         val album = inputData.getString(KEY_ALBUM)
         val artwork = inputData.getString(KEY_ARTWORK)
         val lyricsKey = inputData.getString(KEY_LYRICS_KEY)
+        val durationMs = inputData.getLong(KEY_DURATION_MS, -1L).takeIf { it > 0L }
+        val sourceId = inputData.getString(KEY_SOURCE_ID) ?: "downloads"
+        val sourceName = inputData.getString(KEY_SOURCE_NAME) ?: "Загрузки"
 
         downloads.updateStatus(trackId, DownloadEntity.STATUS_RUNNING, 0, null, System.currentTimeMillis())
 
         try {
             if (inputData.getBoolean(KEY_IS_LOCAL, false)) {
-                downloads.updateResult(trackId, DownloadEntity.STATUS_DONE, null, System.currentTimeMillis())
+                downloads.updateResult(trackId, DownloadEntity.STATUS_DONE, url, System.currentTimeMillis())
                 return@withContext Result.success()
             }
 
-            val resolvedUrl = if (NewPipeBridge.isLazyUri(url)) {
-                NewPipeBridge.resolvePlayableUrl(url) ?: throw IOException("Не удалось получить ссылку на аудиопоток")
-            } else {
-                url
+            var resolvedUrl = resolveUrl(url, forceRefresh = false)
+            var response = executeDownload(resolvedUrl)
+
+            // Если кэшированная ссылка YouTube/SoundCloud/Tidal протухла (403/410) — переполучаем свежую
+            if (!response.isSuccessful && response.code in listOf(403, 410) && NewPipeBridge.isLazyUri(url)) {
+                response.close()
+                resolvedUrl = resolveUrl(url, forceRefresh = true)
+                response = executeDownload(resolvedUrl)
             }
 
-            val request = Request.Builder().url(resolvedUrl).build()
-            val response = Http.client.newCall(request).execute()
             response.use { resp ->
                 if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-                val body = resp.body ?: throw IOException("Пустой ответ")
+                val body = resp.body ?: throw IOException("Пустой ответ сервера")
                 val total = body.contentLength().takeIf { it > 0 } ?: 0L
-                val mime = resp.header("Content-Type")?.substringBefore(';')?.trim()
-                val extension = extensionFor(url, mime)
+                val mime = resp.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase()
+                val extension = extensionFor(resolvedUrl, mime)
 
-                val target = insertPending(title, artist, album, mime, extension)
-                    ?: throw IOException("Не удалось создать файл в медиатеке")
+                val target = createTargetUri(title, artist, album, mime, extension)
+                    ?: throw IOException("Не удалось создать файл для сохранения")
 
                 var written = 0L
-                val source = body.source()
-                val sink = applicationContext.contentResolver.openOutputStream(target, "w")
-                    ?: throw IOException("Нет доступа на запись")
-                sink.use { output ->
-                    val buffer = okio.Buffer()
-                    while (true) {
-                        val read = source.read(buffer, 64 * 1024)
-                        if (read == -1L) break
-                        output.write(buffer.readByteArray())
-                        written += read
-                        if (total > 0) {
-                            val progress = ((written * 100) / total).toInt().coerceIn(0, 100)
-                            downloads.updateProgress(trackId, progress, System.currentTimeMillis())
-                            setProgress(workDataOf(KEY_PROGRESS to progress, KEY_TOTAL to total))
+                var lastReportedProgress = -1
+                var lastReportTime = 0L
+
+                try {
+                    val source = body.source()
+                    val sink = openOutput(target) ?: throw IOException("Нет доступа на запись файла")
+                    sink.use { output ->
+                        val buffer = okio.Buffer()
+                        while (true) {
+                            val read = source.read(buffer, 64 * 1024)
+                            if (read == -1L) break
+                            output.write(buffer.readByteArray())
+                            written += read
+                            if (total > 0) {
+                                val progress = ((written * 100) / total).toInt().coerceIn(0, 100)
+                                val now = System.currentTimeMillis()
+                                if (progress != lastReportedProgress && (progress - lastReportedProgress >= 3 || now - lastReportTime >= 400L || progress == 100)) {
+                                    lastReportedProgress = progress
+                                    lastReportTime = now
+                                    downloads.updateProgress(trackId, progress, now)
+                                    setProgress(workDataOf(KEY_PROGRESS to progress, KEY_TOTAL to total))
+                                }
+                            }
                         }
                     }
-                }
-                markReady(target)
 
-                downloads.updateResult(trackId, DownloadEntity.STATUS_DONE, target.toString(), System.currentTimeMillis())
-                artwork?.let { url2 ->
-                    lyricsKey?.let { key -> container.covers.save(key, url2) }
+                    if (written <= 0L) {
+                        cleanupFailedTarget(target)
+                        throw IOException("Получен пустой аудиофайл")
+                    }
+                    markReady(target)
+                } catch (e: Exception) {
+                    cleanupFailedTarget(target)
+                    throw e
+                }
+
+                val now = System.currentTimeMillis()
+                downloads.updateProgress(trackId, 100, now)
+                downloads.updateResult(trackId, DownloadEntity.STATUS_DONE, target.toString(), now)
+
+                // Обновляем saved_tracks локальной ссылкой, чтобы трек сразу играл офлайн
+                val existingSaved = container.database.savedTracks().byId(trackId)
+                container.database.savedTracks().upsert(
+                    existingSaved?.copy(
+                        playbackUri = target.toString(),
+                        isLocal = true,
+                    ) ?: SavedTrackEntity(
+                        id = trackId,
+                        title = title,
+                        artist = artist,
+                        album = album,
+                        albumKey = null,
+                        artworkUri = artwork,
+                        playbackUri = target.toString(),
+                        sourceId = sourceId,
+                        sourceName = sourceName,
+                        durationMs = durationMs,
+                        trackNumber = null,
+                        year = null,
+                        isLocal = true,
+                        isLive = false,
+                        addedAt = now,
+                    )
+                )
+
+                artwork?.let { artUrl ->
+                    lyricsKey?.let { key ->
+                        runCatching { container.covers.save(key, artUrl) }
+                    }
                 }
             }
             Result.success()
@@ -103,15 +160,55 @@ class DownloadWorker(
                 e.message ?: e.javaClass.simpleName,
                 System.currentTimeMillis(),
             )
-            if (runAttemptCount < 3) Result.retry() else Result.failure()
+            if (runAttemptCount < 2) Result.retry() else Result.failure()
         }
     }
 
-    // ----------------------------------------------------------- MediaStore
+    private suspend fun resolveUrl(url: String, forceRefresh: Boolean): String {
+        if (!NewPipeBridge.isLazyUri(url)) return url
+        return NewPipeBridge.resolvePlayableUrl(url, forceRefresh = forceRefresh)
+            ?: throw IOException("Не удалось получить ссылку на аудиопоток")
+    }
 
-    private fun insertPending(title: String, artist: String, album: String?, mime: String?, extension: String): Uri? {
+    private fun executeDownload(resolvedUrl: String): Response {
+        val request = Request.Builder()
+            .url(resolvedUrl)
+            .header("User-Agent", Http.BROWSER_USER_AGENT)
+            .header("Accept", "*/*")
+            .header("Accept-Encoding", "identity")
+            .build()
+        return Http.downloadClient.newCall(request).execute()
+    }
+
+    // ----------------------------------------------------------- File / MediaStore
+
+    private fun createTargetUri(
+        title: String,
+        artist: String,
+        album: String?,
+        mime: String?,
+        extension: String,
+    ): Uri? {
+        val mediaStoreUri = runCatching {
+            insertMediaStorePending(title, artist, album, mime, extension)
+        }.getOrNull()
+        if (mediaStoreUri != null) return mediaStoreUri
+
+        // Резервное сохранение в приватную директорию Music/Expressive приложения (всегда работает без разрешений)
+        return runCatching {
+            createAppPrivateFileUri(title, extension)
+        }.getOrNull()
+    }
+
+    private fun insertMediaStorePending(
+        title: String,
+        artist: String,
+        album: String?,
+        mime: String?,
+        extension: String,
+    ): Uri? {
         val resolver = applicationContext.contentResolver
-        val safeTitle = title.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifBlank { "track" }
+        val safeTitle = sanitizeName(title)
         val fileName = "$safeTitle.$extension"
         val mimeType = mime?.takeIf { it.startsWith("audio/") } ?: guessMime(extension)
 
@@ -146,8 +243,30 @@ class DownloadWorker(
         }
     }
 
+    private fun createAppPrivateFileUri(title: String, extension: String): Uri {
+        val baseDir = applicationContext.getExternalFilesDir(Environment.DIRECTORY_MUSIC)
+            ?: applicationContext.filesDir
+        val dir = File(baseDir, "Expressive")
+        if (!dir.exists()) dir.mkdirs()
+        val safeTitle = sanitizeName(title)
+        var file = File(dir, "$safeTitle.$extension")
+        var index = 1
+        while (file.exists()) {
+            file = File(dir, "$safeTitle ($index).$extension")
+            index++
+        }
+        return Uri.fromFile(file)
+    }
+
+    private fun openOutput(uri: Uri): OutputStream? =
+        if (uri.scheme == "file") {
+            uri.path?.let { FileOutputStream(File(it)) }
+        } else {
+            applicationContext.contentResolver.openOutputStream(uri, "w")
+        }
+
     private fun markReady(uri: Uri) {
-        if (Build.VERSION.SDK_INT >= 29) {
+        if (uri.scheme != "file" && Build.VERSION.SDK_INT >= 29) {
             val values = ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }
             runCatching {
                 applicationContext.contentResolver.update(uri, values, null, null)
@@ -155,27 +274,44 @@ class DownloadWorker(
         }
     }
 
-    private fun extensionFor(url: String, mime: String?): String {
-        val fromUrl = url.substringBefore('?').substringAfterLast('.', "").lowercase()
-        if (fromUrl.length in 2..4 && fromUrl.all { it.isLetterOrDigit() }) return fromUrl
-        return when (mime) {
-            "audio/mpeg" -> "mp3"
-            "audio/mp4", "audio/aac" -> "m4a"
-            "audio/ogg", "application/ogg" -> "ogg"
-            "audio/flac" -> "flac"
-            "audio/wav", "audio/x-wav" -> "wav"
-            "audio/webm" -> "webm"
-            else -> "mp3"
+    private fun cleanupFailedTarget(uri: Uri) {
+        runCatching {
+            if (uri.scheme == "file") {
+                uri.path?.let { File(it).delete() }
+            } else {
+                applicationContext.contentResolver.delete(uri, null, null)
+            }
         }
+    }
+
+    private fun sanitizeName(title: String): String =
+        title.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().take(80).ifBlank { "track" }
+
+    private fun extensionFor(resolvedUrl: String, mime: String?): String {
+        val byMime = when (mime) {
+            "audio/mpeg", "audio/mp3" -> "mp3"
+            "audio/mp4", "audio/aac", "audio/x-m4a", "video/mp4" -> "m4a"
+            "audio/ogg", "application/ogg", "audio/opus" -> "ogg"
+            "audio/flac", "audio/x-flac" -> "flac"
+            "audio/wav", "audio/x-wav" -> "wav"
+            "audio/webm", "video/webm" -> "webm"
+            else -> null
+        }
+        if (byMime != null) return byMime
+
+        val fromUrl = resolvedUrl.substringBefore('?').substringAfterLast('.', "").lowercase()
+        if (fromUrl in setOf("mp3", "m4a", "aac", "ogg", "opus", "flac", "wav", "webm")) return fromUrl
+        return "m4a"
     }
 
     private fun guessMime(extension: String): String = when (extension) {
         "mp3" -> "audio/mpeg"
-        "m4a", "aac" -> "audio/mp4"
+        "m4a", "aac", "mp4" -> "audio/mp4"
         "ogg", "oga", "opus" -> "audio/ogg"
         "flac" -> "audio/flac"
         "wav" -> "audio/wav"
-        else -> "audio/mpeg"
+        "webm" -> "audio/webm"
+        else -> "audio/mp4"
     }
 
     companion object {
@@ -187,6 +323,9 @@ class DownloadWorker(
         const val KEY_ARTWORK = "artwork"
         const val KEY_LYRICS_KEY = "lyrics_key"
         const val KEY_IS_LOCAL = "is_local"
+        const val KEY_DURATION_MS = "duration_ms"
+        const val KEY_SOURCE_ID = "source_id"
+        const val KEY_SOURCE_NAME = "source_name"
         const val KEY_PROGRESS = "progress"
         const val KEY_TOTAL = "total"
     }

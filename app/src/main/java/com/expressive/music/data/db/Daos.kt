@@ -173,6 +173,9 @@ interface DownloadDao {
     @Query("SELECT trackId FROM downloads WHERE status = 'done'")
     suspend fun completedIds(): List<String>
 
+    @Query("SELECT * FROM downloads WHERE status = 'done' ORDER BY updatedAt DESC")
+    suspend fun completed(): List<DownloadEntity>
+
     @Query(
         "UPDATE downloads SET status = :status, progress = :progress, error = :error, updatedAt = :now " +
             "WHERE trackId = :trackId"

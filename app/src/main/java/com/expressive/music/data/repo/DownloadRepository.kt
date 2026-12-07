@@ -1,6 +1,7 @@
 package com.expressive.music.data.repo
 
 import android.content.Context
+import android.net.Uri
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
@@ -10,12 +11,14 @@ import androidx.work.workDataOf
 import com.expressive.music.data.db.DownloadEntity
 import com.expressive.music.data.db.MusicDatabase
 import com.expressive.music.data.model.Track
+import com.expressive.music.data.repo.Mappers.toEntity
 import com.expressive.music.download.DownloadWorker
 import kotlinx.coroutines.flow.Flow
+import java.io.File
 
 /**
  * Очередь загрузок: офлайн-копии треков попадают в Music/Expressive
- * и сразу видны в медиатеке устройства.
+ * (с резервным сохранением в память приложения) и сразу видны в медиатеке.
  */
 class DownloadRepository(
     private val context: Context,
@@ -33,7 +36,10 @@ class DownloadRepository(
 
     suspend fun enqueue(track: Track) {
         val existing = db.downloads().byId(track.id)
-        if (existing?.status == DownloadEntity.STATUS_DONE) return
+        if (existing?.status == DownloadEntity.STATUS_DONE && !existing.localUri.isNullOrBlank()) return
+
+        // Сохраняем метаданные трека в библиотеке, чтобы он был доступен в Треках, Альбомах и Артистах
+        db.savedTracks().upsert(track.toEntity())
 
         db.downloads().upsert(
             DownloadEntity(
@@ -42,8 +48,11 @@ class DownloadRepository(
                 artist = track.artist,
                 album = track.album,
                 status = DownloadEntity.STATUS_QUEUED,
+                progress = 0,
+                error = null,
                 artworkUri = track.artworkUri,
                 localUri = existing?.localUri,
+                updatedAt = System.currentTimeMillis(),
             )
         )
 
@@ -58,6 +67,9 @@ class DownloadRepository(
                     DownloadWorker.KEY_ARTWORK to track.artworkUri,
                     DownloadWorker.KEY_LYRICS_KEY to track.lyricsKey,
                     DownloadWorker.KEY_IS_LOCAL to track.isLocal,
+                    DownloadWorker.KEY_DURATION_MS to (track.durationMs ?: -1L),
+                    DownloadWorker.KEY_SOURCE_ID to track.sourceId,
+                    DownloadWorker.KEY_SOURCE_NAME to track.sourceName,
                 )
             )
             .setConstraints(
@@ -76,8 +88,12 @@ class DownloadRepository(
         workManager.cancelUniqueWork(uniqueName(trackId))
         entity?.localUri?.let { uri ->
             runCatching {
-                val parsed = android.net.Uri.parse(uri)
-                context.contentResolver.delete(parsed, null, null)
+                val parsed = Uri.parse(uri)
+                if (parsed.scheme == "file") {
+                    parsed.path?.let { File(it).delete() }
+                } else {
+                    context.contentResolver.delete(parsed, null, null)
+                }
             }
         }
         db.downloads().delete(trackId)

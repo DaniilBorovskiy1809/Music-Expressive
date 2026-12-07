@@ -9,6 +9,7 @@ import com.expressive.music.data.model.Album
 import com.expressive.music.data.model.Artist
 import com.expressive.music.data.model.Playlist
 import com.expressive.music.data.model.Track
+import com.expressive.music.data.model.TrackKeys
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -35,7 +36,10 @@ data class LibraryState(
     val downloads: List<DownloadEntity> = emptyList(),
     val error: String? = null,
 ) {
-    fun tracksOf(artist: Artist): List<Track> = tracks.filter { it.artist == artist.name }
+    fun tracksOf(artist: Artist): List<Track> {
+        val norm = TrackKeys.normalize(artist.name)
+        return tracks.filter { TrackKeys.normalize(it.artist) == norm }
+    }
 }
 
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
@@ -48,12 +52,20 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     init {
         viewModelScope.launch {
             container.downloads.observe().collect { rows ->
+                val hadDone = _state.value.downloads.count { it.status == DownloadEntity.STATUS_DONE }
+                val nowDone = rows.count { it.status == DownloadEntity.STATUS_DONE }
                 _state.value = _state.value.copy(downloads = rows)
+                if (nowDone != hadDone) refresh()
             }
         }
         viewModelScope.launch {
             container.library.playlists().collect { rows ->
                 _state.value = _state.value.copy(playlists = rows)
+            }
+        }
+        viewModelScope.launch {
+            container.database.savedTracks().observeAll().collect {
+                refresh()
             }
         }
         refresh()
@@ -65,12 +77,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun refresh() {
         viewModelScope.launch {
-            val permissionNeeded = !container.localSource.isAvailable
-            if (permissionNeeded) {
-                _state.value = _state.value.copy(loading = false, permissionNeeded = true, tracks = emptyList(), albums = emptyList(), artists = emptyList())
-                return@launch
-            }
-            _state.value = _state.value.copy(loading = true, permissionNeeded = false, error = null)
+            val localEnabled = container.preferences.showLocalDeviceMusicCached
+            val missingPermission = localEnabled && !container.localSource.hasPermission()
+            _state.value = _state.value.copy(
+                loading = _state.value.tracks.isEmpty() && _state.value.albums.isEmpty(),
+                error = null,
+            )
             val result = runCatching {
                 withContext(Dispatchers.IO) {
                     val tracks = container.library.allTracks()
@@ -86,6 +98,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 onSuccess = { fresh ->
                     _state.value = _state.value.copy(
                         loading = false,
+                        permissionNeeded = missingPermission && fresh.tracks.isEmpty(),
                         tracks = fresh.tracks,
                         albums = fresh.albums,
                         artists = fresh.artists,
@@ -95,6 +108,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 onFailure = { error ->
                     _state.value = _state.value.copy(
                         loading = false,
+                        permissionNeeded = missingPermission,
                         error = error.message ?: "Ошибка загрузки библиотеки",
                     )
                 },

@@ -30,7 +30,7 @@ class LocalSource(
     override val isAvailable: Boolean
         get() = isEnabled() && hasPermission()
 
-    private fun hasPermission(): Boolean {
+    fun hasPermission(): Boolean {
         val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
         else Manifest.permission.READ_EXTERNAL_STORAGE
         return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
@@ -101,24 +101,26 @@ class LocalSource(
     suspend fun library(limit: Int = 5000): List<Track> = all(limit)
 
     fun albumsOf(tracks: List<Track>): List<Album> =
-        tracks.filter { it.albumKey != null && !it.album.isNullOrBlank() }
-            .groupBy { it.albumKey!! }
+        tracks.filter { !it.album.isNullOrBlank() }
+            .groupBy { track ->
+                track.albumKey ?: syntheticAlbumKey(track.album.orEmpty(), track.artist)
+            }
             .map { (key, items) ->
                 val first = items.first()
                 Album(
                     key = key,
                     title = first.album.orEmpty(),
-                    artist = items.map { it.artist }.firstOrNull { !it.isNullOrBlank() } ?: "—",
+                    artist = items.map { it.artist }.firstOrNull { it.isNotBlank() } ?: "—",
                     artworkUri = items.firstNotNullOfOrNull { it.artworkUri },
                     trackCount = items.size,
                     year = items.firstNotNullOfOrNull { it.year?.toIntOrNull() },
-                    sourceId = id,
+                    sourceId = first.sourceId,
                 )
             }
             .sortedBy { it.title.lowercase() }
 
     fun artistsOf(tracks: List<Track>): List<Artist> =
-        tracks.filter { !it.artist.isNullOrBlank() && it.artist != "<unknown>" }
+        tracks.filter { it.artist.isNotBlank() && it.artist != "<unknown>" }
             .groupBy { TrackKeys.normalize(it.artist) }
             .map { (_, items) ->
                 Artist(
@@ -128,6 +130,11 @@ class LocalSource(
                 )
             }
             .sortedBy { it.name.lowercase() }
+
+    companion object {
+        fun syntheticAlbumKey(album: String, artist: String): String =
+            "album:${TrackKeys.normalize(album)}::${TrackKeys.normalize(artist)}"
+    }
 
     // ------------------------------------------------------------------ query
 

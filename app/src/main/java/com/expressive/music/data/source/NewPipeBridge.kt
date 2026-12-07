@@ -85,15 +85,19 @@ object NewPipeBridge {
         return track.copy(playbackUri = resolved)
     }
 
-    suspend fun resolvePlayableUrl(lazyUri: String): String? = withContext(Dispatchers.IO) {
+    suspend fun resolvePlayableUrl(lazyUri: String, forceRefresh: Boolean = false): String? = withContext(Dispatchers.IO) {
         if (!isLazyUri(lazyUri)) return@withContext lazyUri
         if (lazyUri.startsWith(MonochromeTidalSource.PREFIX)) {
             return@withContext MonochromeTidalSource.resolvePlayableUrl(lazyUri)
         }
 
         val now = System.currentTimeMillis()
-        streamUrlCache[lazyUri]?.let { (cachedUrl, ts) ->
-            if (now - ts < CACHE_TTL_MS) return@withContext cachedUrl
+        if (!forceRefresh) {
+            streamUrlCache[lazyUri]?.let { (cachedUrl, ts) ->
+                if (now - ts < CACHE_TTL_MS) return@withContext cachedUrl
+            }
+        } else {
+            streamUrlCache.remove(lazyUri)
         }
 
         ensureInitialized()

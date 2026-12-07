@@ -276,9 +276,25 @@ fun LibraryScreen(
                             downloads = state.downloads,
                             onOpen = { entity ->
                                 scope.launch {
-                                    container?.library?.savedTrack(entity.trackId)?.let { track ->
-                                        viewModel.play(listOf(track))
+                                    val saved = container?.library?.savedTrack(entity.trackId)
+                                    val track = when {
+                                        saved != null && !entity.localUri.isNullOrBlank() ->
+                                            saved.copy(playbackUri = entity.localUri, isLocal = true)
+                                        saved != null -> saved
+                                        !entity.localUri.isNullOrBlank() -> Track(
+                                            id = entity.trackId,
+                                            title = entity.title,
+                                            artist = entity.artist,
+                                            album = entity.album,
+                                            artworkUri = entity.artworkUri,
+                                            playbackUri = entity.localUri,
+                                            sourceId = "downloads",
+                                            sourceName = "Загрузки",
+                                            isLocal = true,
+                                        )
+                                        else -> null
                                     }
+                                    if (track != null) viewModel.play(listOf(track))
                                 }
                             },
                             onCancel = { viewModel.cancelDownload(it) },
