@@ -43,30 +43,10 @@ jobs:
       - name: Собрать debug APK
         run: ./gradlew --no-daemon --stacktrace assembleDebug
 
-      - name: Распаковать keystore (если задан секрет)
-        env:
-          KS_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-        run: |
-          if [ -n "$KS_BASE64" ]; then
-            echo "$KS_BASE64" | base64 -d > "$GITHUB_WORKSPACE/release.jks"
-            echo "RELEASE_KEYSTORE_FILE=$GITHUB_WORKSPACE/release.jks" >> "$GITHUB_ENV"
-            echo "Keystore развернут, релиз будет подписан"
-          else
-            echo "Секрет RELEASE_KEYSTORE_BASE64 не задан — release APK будет не подписан"
-          fi
-
-      - name: Собрать release APK
-        env:
-          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
-          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon --stacktrace assembleRelease
-
       - name: Подготовить артефакты
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/*.apk "dist/${APP_NAME}-debug.apk"
-          cp app/build/outputs/apk/release/*.apk "dist/${APP_NAME}-release.apk" 2>/dev/null || true
+          cp app/build/outputs/apk/debug/*.apk "dist/${APP_NAME}.apk"
           ls -lh dist
 
       - name: Загрузить APK (артефакты сборки)
