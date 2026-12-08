@@ -8,6 +8,7 @@ import com.expressive.music.data.model.Album
 import com.expressive.music.data.model.SearchGroup
 import com.expressive.music.data.model.Track
 import com.expressive.music.util.looksLikeUrl
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -101,19 +102,26 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
 
         // Сначала показываем треки. Поиск альбомов — отдельный best-effort этап:
         // медленный/недоступный источник альбомов больше не блокирует весь поиск.
-        val groupsResult = withContext(Dispatchers.IO) {
-            runCatching {
-                if (urlMode) {
-                    container.registry.resolveUrl(query)
-                } else {
-                    container.registry.search(
-                        query = query,
-                        sourceId = filter,
-                        limit = 25,
-                        timeoutMs = 12_000,
-                    )
-                }
-            }
+        val groupsResult = try {
+            Result.success(
+                withContext(Dispatchers.IO) {
+                    if (urlMode) {
+                        container.registry.resolveUrl(query)
+                    } else {
+                        container.registry.search(
+                            query = query,
+                            sourceId = filter,
+                            limit = 25,
+                            timeoutMs = 12_000,
+                        )
+                    }
+                },
+            )
+        } catch (e: CancellationException) {
+            // Новый запрос отменил старый — не превращаем это в ошибку поиска.
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
         }
 
         if (_state.value.query.trim() != query) return
@@ -140,15 +148,19 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
 
         if (urlMode) return
 
-        val albums = withContext(Dispatchers.IO) {
-            runCatching {
+        val albums = try {
+            withContext(Dispatchers.IO) {
                 container.registry.searchAlbums(
                     query = query,
                     sourceId = filter,
                     limit = 12,
                     timeoutMs = 8_000,
                 )
-            }.getOrDefault(emptyList())
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
         }
         if (_state.value.query.trim() == query) {
             _state.value = _state.value.copy(albums = albums)

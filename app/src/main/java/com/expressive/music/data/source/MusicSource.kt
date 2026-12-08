@@ -7,6 +7,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 
@@ -64,9 +66,17 @@ class SourceRegistry(private val sources: List<MusicSource>) {
         val found = coroutineScope {
             targets.map { source ->
                 async {
-                    withTimeoutOrNull(timeoutMs) {
-                        runCatching { source.searchAlbums(query, limit) }.getOrDefault(emptyList())
+                    val albums = withTimeoutOrNull(timeoutMs) {
+                        try {
+                            source.searchAlbums(query, limit)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
                     }.orEmpty()
+                    currentCoroutineContext().ensureActive()
+                    albums
                 }
             }.awaitAll().flatten()
         }
@@ -118,8 +128,15 @@ class SourceRegistry(private val sources: List<MusicSource>) {
             targets.map { source ->
                 async {
                     val tracks = withTimeoutOrNull(timeoutMs) {
-                        runCatching { source.search(query, limit) }.getOrDefault(emptyList())
+                        try {
+                            source.search(query, limit)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
                     }
+                    currentCoroutineContext().ensureActive()
                     val ranked = tracks?.let { found ->
                         runCatching { TrackRanker.rank(found, query, limit) }
                             .getOrDefault(found.take(limit))
