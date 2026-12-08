@@ -4,6 +4,8 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import retrofit2.Response
 import retrofit2.http.Body
+import retrofit2.http.Field
+import retrofit2.http.FormUrlEncoded
 import retrofit2.http.GET
 import retrofit2.http.HeaderMap
 import retrofit2.http.POST
@@ -91,6 +93,17 @@ interface VkApi {
     ): JsonObject
 }
 
+interface VkOAuthApi {
+    @FormUrlEncoded
+    @POST("access_token")
+    suspend fun exchangeCode(
+        @Field("client_id") clientId: String,
+        @Field("client_secret") clientSecret: String,
+        @Field("redirect_uri") redirectUri: String,
+        @Field("code") code: String,
+    ): Response<JsonObject>
+}
+
 interface LrclibApiService {
     @GET("api/get")
     suspend fun get(
@@ -162,6 +175,7 @@ object ApiServices {
     val itunes: ITunesApi by lazy { NetworkModule.create("https://itunes.apple.com/").create(ITunesApi::class.java) }
     val deezer: DeezerApi by lazy { NetworkModule.create("https://api.deezer.com/").create(DeezerApi::class.java) }
     val vk: VkApi by lazy { NetworkModule.create("https://api.vk.com/").create(VkApi::class.java) }
+    val vkOAuth: VkOAuthApi by lazy { NetworkModule.create("https://oauth.vk.com/").create(VkOAuthApi::class.java) }
     val audius: AudiusApi by lazy {
         NetworkModule.create("https://discoveryprovider.audius.co/").create(AudiusApi::class.java)
     }

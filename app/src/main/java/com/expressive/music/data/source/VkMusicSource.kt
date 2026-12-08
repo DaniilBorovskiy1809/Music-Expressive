@@ -18,6 +18,7 @@ import java.util.concurrent.ConcurrentHashMap
 /** Данные из redirect-ссылки VK после входа. */
 data class VkAuthRedirect(
     val token: String?,
+    val code: String?,
     val error: String?,
 )
 
@@ -171,32 +172,30 @@ class VkMusicSource : MusicSource {
         /** Официальный client_id Android-клиента VK Music. */
         const val APP_ID = "51778446"
 
+        /** client_secret из meta-data com.vk.sdk.CLIENT_SECRET официального клиента. */
+        private const val CLIENT_SECRET = "0MXTzxxS9D8rsEhBulsq"
+
         /** Схема возврата после OAuth. */
         const val REDIRECT_SCHEME = "vk51778446"
 
-        /**
-         * Ровно тот redirect_uri, который использует официальный SDK VK:
-         * `VKWebViewAuthActivity` строит `api.vk.com/oauth/authorize` с
-         * `response_type=token` и этим redirect.
-         */
         const val REDIRECT_URI = "vk51778446://authorize"
 
         private const val AUTH_ENDPOINT = "https://api.vk.com/oauth/authorize"
         private const val API_VERSION = "5.199"
 
-        /** URL авторизации как в официальном VK Android SDK. */
+        /** URL авторизации: code-flow, чтобы браузер не терял fragment при возврате. */
         fun authUrl(): String = Uri.parse(AUTH_ENDPOINT).buildUpon()
             .appendQueryParameter("client_id", APP_ID)
             .appendQueryParameter("scope", "audio,offline")
             .appendQueryParameter("redirect_uri", REDIRECT_URI)
-            .appendQueryParameter("response_type", "token")
+            .appendQueryParameter("response_type", "code")
             .appendQueryParameter("display", "mobile")
             .appendQueryParameter("v", API_VERSION)
             .appendQueryParameter("revoke", "1")
             .build()
             .toString()
 
-        /** access_token (или ошибка) из redirect-ссылки VK. */
+        /** access_token/code (или ошибка) из redirect-ссылки VK. */
         fun parseRedirect(url: String): VkAuthRedirect {
             val fragment = url.substringAfter('#', "")
             val query = url.substringAfter('?', "").substringBefore('#')
@@ -210,10 +209,28 @@ class VkMusicSource : MusicSource {
 
             return VkAuthRedirect(
                 token = param("access_token")?.let(Uri::decode)?.takeIf { it.isNotBlank() },
+                code = param("code")?.let(Uri::decode)?.takeIf { it.isNotBlank() },
                 error = (param("error_description") ?: param("error"))
                     ?.let(Uri::decode)
                     ?.takeIf { it.isNotBlank() },
             )
+        }
+
+        /** Обмен code на access_token через официальный legacy OAuth endpoint VK. */
+        suspend fun exchangeCode(code: String): String {
+            val response = ApiServices.vkOAuth.exchangeCode(
+                clientId = APP_ID,
+                clientSecret = CLIENT_SECRET,
+                redirectUri = REDIRECT_URI,
+                code = code,
+            )
+            val body = response.body()
+            val token = body?.gstr("access_token")?.takeIf { it.isNotBlank() }
+            if (token != null) return token
+            val error = body?.gstr("error_description")?.takeIf { it.isNotBlank() }
+                ?: body?.gstr("error")?.takeIf { it.isNotBlank() }
+                ?: "VK HTTP ${response.code()}"
+            throw IllegalStateException(error)
         }
 
         /** True, если URL — возврат OAuth на нашу схему или уже содержит token/error. */

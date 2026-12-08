@@ -72,19 +72,45 @@ class MainActivity : ComponentActivity() {
         if (data?.scheme == VkMusicSource.REDIRECT_SCHEME) {
             val redirect = VkMusicSource.parseRedirect(data.toString())
             val token = redirect.token
-            if (token.isNullOrBlank()) {
-                val message = redirect.error
-                    ?.takeIf { it.isNotBlank() }
-                    ?: "VK не вернул access_token — попробуйте войти ещё раз"
-                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-            } else {
-                authScope.launch {
-                    container.preferences.setVkToken(token)
-                    Toast.makeText(
-                        this@MainActivity,
-                        "VK Музыка подключена",
-                        Toast.LENGTH_SHORT,
-                    ).show()
+            val code = redirect.code
+            when {
+                !token.isNullOrBlank() -> {
+                    authScope.launch {
+                        container.preferences.setVkToken(token)
+                        Toast.makeText(
+                            this@MainActivity,
+                            "VK Музыка подключена",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+                !code.isNullOrBlank() -> {
+                    authScope.launch {
+                        val result = runCatching { VkMusicSource.exchangeCode(code) }
+                        result.fold(
+                            onSuccess = { accessToken ->
+                                container.preferences.setVkToken(accessToken)
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "VK Музыка подключена",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            },
+                            onFailure = { error ->
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    error.message ?: "VK не вернул access_token",
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            },
+                        )
+                    }
+                }
+                else -> {
+                    val message = redirect.error
+                        ?.takeIf { it.isNotBlank() }
+                        ?: "VK не вернул код авторизации — попробуйте войти ещё раз"
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
                 }
             }
             return
