@@ -51,14 +51,6 @@
                 <data android:scheme="http" />
                 <data android:scheme="https" />
             </intent-filter>
-
-            <!-- Возврат из OAuth VK: официальный redirect клиента VK Music -->
-            <intent-filter android:priority="1000">
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="vk51778446" />
-            </intent-filter>
         </activity>
 
         <!-- Фоновое воспроизведение: плеер с уведомлением -->

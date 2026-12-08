@@ -4,8 +4,6 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import retrofit2.Response
 import retrofit2.http.Body
-import retrofit2.http.Field
-import retrofit2.http.FormUrlEncoded
 import retrofit2.http.GET
 import retrofit2.http.HeaderMap
 import retrofit2.http.POST
@@ -69,18 +67,18 @@ interface VkApi {
     @GET("method/audio.search")
     suspend fun search(
         @Query("q") query: String,
-        @Query("search_own") searchOwn: Int = 1,
+        @Query("search_own") searchOwn: Int = 0,
         @Query("performer_only") performerOnly: Int = 0,
         @Query("count") count: Int,
         @Query("access_token") token: String,
-        @Query("v") version: String = "5.199",
+        @Query("v") version: String = "5.291",
     ): JsonObject
 
     @GET("method/audio.getById")
     suspend fun byId(
         @Query("audios") audios: String,
         @Query("access_token") token: String,
-        @Query("v") version: String = "5.199",
+        @Query("v") version: String = "5.291",
     ): JsonObject
 
     @GET("method/audio.get")
@@ -89,36 +87,8 @@ interface VkApi {
         @Query("album_id") albumId: Long,
         @Query("count") count: Int = 200,
         @Query("access_token") token: String,
-        @Query("v") version: String = "5.199",
+        @Query("v") version: String = "5.291",
     ): JsonObject
-
-    @GET("method/auth.getAnonymToken")
-    suspend fun anonymToken(
-        @Query("client_id") clientId: String,
-        @Query("client_secret") clientSecret: String,
-        @Query("device_id") deviceId: String,
-        @Query("v") version: String = "5.199",
-    ): JsonObject
-
-    @FormUrlEncoded
-    @POST("method/auth.getAutologinCredentials")
-    suspend fun autologinCredentials(
-        @Field("silent_tokens") silentToken: String,
-        @Field("uuid") uuid: String? = null,
-        @Field("access_token") accessToken: String,
-        @Field("v") version: String = "5.199",
-    ): Response<JsonObject>
-}
-
-interface VkOAuthApi {
-    @FormUrlEncoded
-    @POST("access_token")
-    suspend fun exchangeCode(
-        @Field("client_id") clientId: String,
-        @Field("client_secret") clientSecret: String,
-        @Field("redirect_uri") redirectUri: String,
-        @Field("code") code: String,
-    ): Response<JsonObject>
 }
 
 interface LrclibApiService {
@@ -192,7 +162,6 @@ object ApiServices {
     val itunes: ITunesApi by lazy { NetworkModule.create("https://itunes.apple.com/").create(ITunesApi::class.java) }
     val deezer: DeezerApi by lazy { NetworkModule.create("https://api.deezer.com/").create(DeezerApi::class.java) }
     val vk: VkApi by lazy { NetworkModule.create("https://api.vk.com/").create(VkApi::class.java) }
-    val vkOAuth: VkOAuthApi by lazy { NetworkModule.create("https://oauth.vk.com/").create(VkOAuthApi::class.java) }
     val audius: AudiusApi by lazy {
         NetworkModule.create("https://discoveryprovider.audius.co/").create(AudiusApi::class.java)
     }

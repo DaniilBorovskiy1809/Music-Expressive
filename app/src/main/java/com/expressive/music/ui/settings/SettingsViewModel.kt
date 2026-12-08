@@ -460,11 +460,27 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun clearVkToken() = setVkToken("")
 
     /**
-     * Готовит OAuth2+PKCE запрос VK, сохраняет verifier/state и отдаёт URL
-     * для открытия во внешнем браузере.
+     * Завершает вход в VK: меняет cookie-сессию WebView на access_token
+     * через внутренний веб-эндпоинт `login.vk.com/?act=web_token`.
      */
-    fun startVkAuth(onUrl: (String) -> Unit) {
-        onUrl(com.expressive.music.data.source.VkMusicSource.authUrl())
+    fun completeVkLogin(cookies: String) {
+        viewModelScope.launch {
+            _state.value = _state.value.copy(statusMessage = "Вход в VK…")
+            val result = runCatching {
+                com.expressive.music.data.source.VkMusicSource.fetchAccessToken(cookies)
+            }
+            result.fold(
+                onSuccess = { token ->
+                    container.preferences.setVkSession(token, cookies)
+                    _state.value = _state.value.copy(statusMessage = "VK Музыка подключена")
+                },
+                onFailure = { error ->
+                    _state.value = _state.value.copy(
+                        statusMessage = error.message ?: "Не удалось войти в VK",
+                    )
+                },
+            )
+        }
     }
 
     fun addLocalFolder(uri: Uri) {

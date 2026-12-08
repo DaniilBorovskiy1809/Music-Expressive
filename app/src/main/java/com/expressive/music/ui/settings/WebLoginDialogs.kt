@@ -29,6 +29,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.expressive.music.data.net.Http
+import com.expressive.music.data.source.VkMusicSource
 import kotlinx.coroutines.delay
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -80,6 +81,76 @@ fun DeezerLoginDialog(
                 }
             },
             update = { view -> webView = view },
+        )
+        if (!detected) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator()
+            }
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun VkLoginDialog(
+    onCookies: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var detected by remember { mutableStateOf(false) }
+
+    fun readCookies(): String {
+        val manager = CookieManager.getInstance()
+        val hosts = listOf("https://vk.com", "https://m.vk.com", "https://login.vk.com")
+        val merged = LinkedHashMap<String, String>()
+        hosts.forEach { host ->
+            manager.getCookie(host).orEmpty().split(';').forEach { part ->
+                val name = part.substringBefore('=', "").trim()
+                if (name.isNotBlank()) merged[name] = part.trim()
+            }
+        }
+        return merged.values.joinToString("; ")
+    }
+
+    fun check() {
+        if (detected) return
+        val cookies = readCookies()
+        if (VkMusicSource.isLoggedIn(cookies)) {
+            detected = true
+            onCookies(cookies)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        while (!detected) {
+            check()
+            delay(700)
+        }
+    }
+
+    WebDialog(title = "Вход в VK", onDismiss = onDismiss) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { context ->
+                WebView(context).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.userAgentString = Http.BROWSER_USER_AGENT
+                    CookieManager.getInstance().setAcceptCookie(true)
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                    webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            super.onPageFinished(view, url)
+                            check()
+                        }
+                    }
+                    loadUrl("https://m.vk.com/login")
+                }
+            },
         )
         if (!detected) {
             Box(

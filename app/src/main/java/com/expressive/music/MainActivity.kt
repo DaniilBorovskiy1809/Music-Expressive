@@ -5,7 +5,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -16,18 +15,13 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.expressive.music.data.repo.AccentPalette
 import com.expressive.music.data.repo.ThemeMode
-import com.expressive.music.data.source.VkMusicSource
 import com.expressive.music.ui.LocalApp
 import com.expressive.music.ui.navigation.AppRoot
 import com.expressive.music.ui.theme.MusicTheme
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
     private var permissionLauncher: androidx.activity.result.ActivityResultLauncher<Array<String>>? = null
-    private val authScope = CoroutineScope(Dispatchers.Main.immediate)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -68,83 +62,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleViewIntent(intent: Intent?, container: com.expressive.music.di.AppContainer) {
-        val data = intent?.data
-        if (data?.scheme == VkMusicSource.REDIRECT_SCHEME) {
-            val redirect = VkMusicSource.parseRedirect(data.toString())
-            val token = redirect.token
-            val code = redirect.code
-            when {
-                !token.isNullOrBlank() -> {
-                    authScope.launch {
-                        container.preferences.setVkToken(token)
-                        Toast.makeText(
-                            this@MainActivity,
-                            "VK Музыка подключена",
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    }
-                }
-                !redirect.silentToken.isNullOrBlank() -> {
-                    val silent = redirect.silentToken.orEmpty()
-                    authScope.launch {
-                        val deviceId = container.preferences.vkDeviceIdOnce()
-                        val result = runCatching {
-                            VkMusicSource.exchangeSilentToken(
-                                silentToken = silent,
-                                uuid = redirect.uuid,
-                                deviceId = deviceId,
-                            )
-                        }
-                        result.fold(
-                            onSuccess = { accessToken ->
-                                container.preferences.setVkToken(accessToken)
-                                Toast.makeText(
-                                    this@MainActivity,
-                                    "VK Музыка подключена",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            },
-                            onFailure = { error ->
-                                Toast.makeText(
-                                    this@MainActivity,
-                                    error.message ?: "VK не вернул access_token",
-                                    Toast.LENGTH_LONG,
-                                ).show()
-                            },
-                        )
-                    }
-                }
-                !code.isNullOrBlank() -> {
-                    authScope.launch {
-                        val result = runCatching { VkMusicSource.exchangeCode(code) }
-                        result.fold(
-                            onSuccess = { accessToken ->
-                                container.preferences.setVkToken(accessToken)
-                                Toast.makeText(
-                                    this@MainActivity,
-                                    "VK Музыка подключена",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            },
-                            onFailure = { error ->
-                                Toast.makeText(
-                                    this@MainActivity,
-                                    error.message ?: "VK не вернул access_token",
-                                    Toast.LENGTH_LONG,
-                                ).show()
-                            },
-                        )
-                    }
-                }
-                else -> {
-                    val message = redirect.error
-                        ?.takeIf { it.isNotBlank() }
-                        ?: "VK не вернул код авторизации — попробуйте войти ещё раз"
-                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-                }
-            }
-            return
-        }
         val url = intent?.dataString?.takeIf { it.startsWith("http") } ?: return
         container.pendingExternalUrl.value = url
     }

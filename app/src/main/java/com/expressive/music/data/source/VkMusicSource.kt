@@ -1,8 +1,8 @@
 package com.expressive.music.data.source
 
-import android.net.Uri
 import com.expressive.music.data.model.Track
 import com.expressive.music.data.net.ApiServices
+import com.expressive.music.data.net.Http
 import com.expressive.music.data.net.NetworkModule
 import com.expressive.music.data.net.garr
 import com.expressive.music.data.net.gint
@@ -11,24 +11,20 @@ import com.expressive.music.data.net.gobj
 import com.expressive.music.data.net.gobjects
 import com.expressive.music.data.net.gstr
 import com.google.gson.JsonArray
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
-/** Данные из redirect-ссылки VK после входа. */
-data class VkAuthRedirect(
-    val token: String?,
-    val code: String?,
-    val silentToken: String?,
-    val uuid: String?,
-    val error: String?,
-)
-
-/** access_token VK, который настройки кладут из защищённого хранилища. */
+/** access_token и cookie-сессия VK, которые настройки кладут из защищённого хранилища. */
 object VkSession {
     @Volatile
     var token: String? = null
+
+    /** Сырые cookie (remixsid/remixdsid) — нужны для обновления web-токена. */
+    @Volatile
+    var cookies: String? = null
 
     @Volatile
     var userId: Long? = null
@@ -39,10 +35,15 @@ object VkSession {
 }
 
 /**
- * VK Музыка через официальный audio API.
+ * VK Музыка через веб-сессию, как это делает сам сайт vk.com/audio.
  *
- * Транспорт и JSON — Retrofit2 + Gson (`ApiServices.vk`). VK не отдаёт
- * поиск без access_token, поэтому источник просит войти.
+ * Схема (повторяет фронтенд VK):
+ *  1. Пользователь входит в VK в WebView, мы забираем cookie (remixsid).
+ *  2. `POST https://login.vk.com/?act=web_token` с этими cookie и
+ *     `Origin: https://vk.com` возвращает access_token для API.
+ *  3. Дальше обычный API: `https://api.vk.com/method/audio.*`.
+ *
+ * Транспорт и JSON — Retrofit2 + Gson (`ApiServices.vk`, `NetworkModule.raw`).
  */
 class VkMusicSource : MusicSource {
 
@@ -52,8 +53,7 @@ class VkMusicSource : MusicSource {
     override suspend fun search(query: String, limit: Int): List<Track> =
         withContext(Dispatchers.IO) {
             if (query.isBlank()) return@withContext emptyList()
-            val token = VkSession.token?.takeIf { it.isNotBlank() }
-                ?: throw IllegalStateException("Войдите в VK Музыку, чтобы искать треки")
+            val token = requireToken("искать треки")
             val root = ApiServices.vk.search(
                 query = query,
                 count = limit.coerceIn(1, 100),
@@ -67,8 +67,7 @@ class VkMusicSource : MusicSource {
             ?: return@withContext emptyList()
         val ownerId = match.groupValues[1]
         val trackId = match.groupValues[2]
-        val token = VkSession.token?.takeIf { it.isNotBlank() }
-            ?: return@withContext emptyList()
+        val token = requireToken("открывать треки")
         val root = ApiServices.vk.byId("${ownerId}_$trackId", token)
         parseItems(root)
     }
@@ -77,8 +76,7 @@ class VkMusicSource : MusicSource {
         val raw = albumKey.removePrefix("$SOURCE_ID|")
         val ownerId = raw.substringBefore('_').toLongOrNull() ?: return@withContext emptyList()
         val albumId = raw.substringAfter('_', "").toLongOrNull() ?: return@withContext emptyList()
-        val token = VkSession.token?.takeIf { it.isNotBlank() }
-            ?: return@withContext emptyList()
+        val token = requireToken("открывать альбомы")
         val root = ApiServices.vk.audios(
             ownerId = ownerId,
             albumId = albumId,
@@ -98,8 +96,7 @@ class VkMusicSource : MusicSource {
         val accessKey = parts.getOrNull(2).orEmpty()
         if (forceRefresh) streamCache.remove(lazyUri)
         streamCache[lazyUri]?.let { return@withContext it }
-        val token = VkSession.token?.takeIf { it.isNotBlank() }
-            ?: throw IllegalStateException("Войдите в VK Музыку, чтобы слушать треки")
+        val token = requireToken("слушать треки")
         val audioId = buildString {
             append(ownerId).append('_').append(trackId)
             if (accessKey.isNotBlank()) append('_').append(accessKey)
@@ -109,14 +106,25 @@ class VkMusicSource : MusicSource {
             ?: throw IllegalStateException("VK не вернул трек")
         val direct = track.gstr("url")?.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("У трека нет доступного аудиопотока")
+        val hls = direct.contains(".m3u8") || track.gstr("hls")?.isNotBlank() == true
         val stream = ResolvedVkStream(
             url = direct,
-            codec = "MP3",
+            codec = if (hls) "HLS" else "MP3",
             bitrateKbps = track.gint("bitrate")?.takeIf { it > 0 }
                 ?: if (track.gint("is_hq") == 1) 320 else 128,
         )
         streamCache[lazyUri] = stream
         stream
+    }
+
+    /** Возвращает access_token: из памяти или добывает новый по cookie-сессии. */
+    private suspend fun requireToken(action: String): String {
+        VkSession.token?.takeIf { it.isNotBlank() }?.let { return it }
+        val cookies = VkSession.cookies?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("Войдите в VK Музыку, чтобы $action")
+        val token = fetchAccessToken(cookies)
+        VkSession.token = token
+        return token
     }
 
     private fun parseItems(root: JsonObject): List<Track> =
@@ -172,116 +180,90 @@ class VkMusicSource : MusicSource {
         const val SOURCE_TITLE = "VK Музыка"
         const val PREFIX = "vk://"
 
-        /** Официальный client_id Android-клиента VK Music. */
-        const val APP_ID = "51778446"
+        /**
+         * ID веб-приложения VK (vk.com). Именно его передаёт сайт в `act=web_token`
+         * (см. фронтенд: VK_WEB_APP_ID = 6287487).
+         */
+        const val WEB_APP_ID = "6287487"
 
-        /** client_secret из meta-data com.vk.sdk.CLIENT_SECRET официального клиента. */
-        private const val CLIENT_SECRET = "0MXTzxxS9D8rsEhBulsq"
+        /** Домен входа VK, с которого сайт берёт web-токен. */
+        const val LOGIN_ORIGIN = "https://vk.com"
+        private const val LOGIN_DOMAIN = "https://login.vk.com"
+        private const val AUTH_VERSION = "1"
 
-        /** Схема возврата после OAuth. */
-        const val REDIRECT_SCHEME = "vk51778446"
+        /** True, если среди cookie есть признак авторизованной сессии VK. */
+        fun isLoggedIn(cookies: String): Boolean =
+            cookieValue(cookies, "remixsid")?.isNotBlank() == true
 
-        const val REDIRECT_URI = "vk51778446://authorize"
+        private fun cookieValue(cookies: String, name: String): String? =
+            Regex("""(?:^|;\s*)${Regex.escape(name)}=([^;]*)""")
+                .find(cookies)
+                ?.groupValues?.getOrNull(1)
 
-        private const val AUTH_ENDPOINT = "https://api.vk.com/oauth/authorize"
-        private const val API_VERSION = "5.199"
+        /**
+         * Меняет cookie-сессию VK на access_token через внутренний эндпоинт
+         * сайта `login.vk.com/?act=web_token` (так делает сам vk.com/audio).
+         */
+        suspend fun fetchAccessToken(cookies: String): String {
+            val (code, body) = Http.postForm(
+                url = "$LOGIN_DOMAIN/?act=web_token",
+                fields = listOf(
+                    "version" to AUTH_VERSION,
+                    "app_id" to WEB_APP_ID,
+                ),
+                headers = mapOf(
+                    // Нужны и origin, и referer: без них VK отвечает "wrong origin".
+                    "Origin" to LOGIN_ORIGIN,
+                    "Referer" to "$LOGIN_ORIGIN/",
+                    "X-Requested-With" to "XMLHttpRequest",
+                    "User-Agent" to Http.BROWSER_USER_AGENT,
+                    "Cookie" to cookies,
+                ),
+            )
+            val root = runCatching {
+                NetworkModule.gson.fromJson(body, JsonElement::class.java)
+            }.getOrNull()
+            val token = firstAccessToken(root)
+            if (!token.isNullOrBlank()) return token
+            throw IllegalStateException(errorMessage(root, body) ?: "VK не вернул токен (HTTP $code)")
+        }
 
-        /** URL авторизации: code-flow, чтобы браузер не терял fragment при возврате. */
-        fun authUrl(): String = Uri.parse(AUTH_ENDPOINT).buildUpon()
-            .appendQueryParameter("client_id", APP_ID)
-            .appendQueryParameter("scope", "audio,offline")
-            .appendQueryParameter("redirect_uri", REDIRECT_URI)
-            .appendQueryParameter("response_type", "code")
-            .appendQueryParameter("display", "mobile")
-            .appendQueryParameter("v", API_VERSION)
-            .appendQueryParameter("revoke", "1")
-            .build()
-            .toString()
+        /** Токен лежит либо в объекте, либо в массиве (по одному на аккаунт). */
+        private fun firstAccessToken(root: JsonElement?): String? {
+            val obj = firstObject(root) ?: return null
+            return obj.gstr("access_token")?.takeIf { it.isNotBlank() }
+                ?: obj.gstr("token")?.takeIf { it.isNotBlank() }
+        }
 
-        /** access_token/code (или ошибка) из redirect-ссылки VK. */
-        fun parseRedirect(url: String): VkAuthRedirect {
-            val fragment = url.substringAfter('#', "")
-            val query = url.substringAfter('?', "").substringBefore('#')
-            fun param(name: String): String? =
-                Regex("""(?:^|&)$name=([^&]+)""")
-                    .find(fragment)
-                    ?.groupValues?.getOrNull(1)
-                    ?: Regex("""(?:^|&)$name=([^&]+)""")
-                        .find(query)
-                        ?.groupValues?.getOrNull(1)
-
-            val payload = param("payload")
-                ?.let(Uri::decode)
-                ?.let { raw ->
-                    runCatching {
-                        NetworkModule.gson.fromJson(raw, JsonObject::class.java)
-                    }.getOrNull()
+        private fun firstObject(root: JsonElement?): JsonObject? = when {
+            root == null || root.isJsonNull -> null
+            root.isJsonObject -> {
+                val obj = root.asJsonObject
+                val response = obj.get("response")
+                when {
+                    response != null && response.isJsonArray ->
+                        response.asJsonArray.firstObject()
+                    response != null && response.isJsonObject -> response.asJsonObject
+                    else -> obj
                 }
-
-            return VkAuthRedirect(
-                token = param("access_token")?.let(Uri::decode)?.takeIf { it.isNotBlank() },
-                code = param("code")?.let(Uri::decode)?.takeIf { it.isNotBlank() },
-                silentToken = payload?.gstr("token")?.takeIf { it.isNotBlank() },
-                uuid = payload?.gstr("uuid")?.takeIf { it.isNotBlank() },
-                error = (param("error_description") ?: param("error"))
-                    ?.let(Uri::decode)
-                    ?.takeIf { it.isNotBlank() },
-            )
+            }
+            root.isJsonArray -> root.asJsonArray.firstObject()
+            else -> null
         }
 
-        /** Обмен silent_token (payload из VK ID) на обычный access_token. */
-        suspend fun exchangeSilentToken(
-            silentToken: String,
-            uuid: String?,
-            deviceId: String,
-        ): String {
-            val anonRoot = ApiServices.vk.anonymToken(
-                clientId = APP_ID,
-                clientSecret = CLIENT_SECRET,
-                deviceId = deviceId,
-            )
-            val anonymous = anonRoot.gobj("response")?.gstr("token")?.takeIf { it.isNotBlank() }
-                ?: throw IllegalStateException("VK не выдал анонимный токен для входа")
-            val response = ApiServices.vk.autologinCredentials(
-                silentToken = silentToken,
-                uuid = uuid,
-                accessToken = anonymous,
-            )
-            val body = response.body()
-            val tokenInfo = body?.gobj("response")?.gobj("token_info")
-                ?: throw IllegalStateException(
-                    body?.gobj("error")?.gstr("error_msg")
-                        ?: "VK не вернул access_token по silent_token",
-                )
-            return tokenInfo.gstr("token")?.takeIf { it.isNotBlank() }
-                ?: throw IllegalStateException("VK вернул пустой access_token")
-        }
+        private fun JsonArray.firstObject(): JsonObject? =
+            firstOrNull { it.isJsonObject }?.asJsonObject
 
-        /** Обмен code на access_token через официальный legacy OAuth endpoint VK. */
-        suspend fun exchangeCode(code: String): String {
-            val response = ApiServices.vkOAuth.exchangeCode(
-                clientId = APP_ID,
-                clientSecret = CLIENT_SECRET,
-                redirectUri = REDIRECT_URI,
-                code = code,
-            )
-            val body = response.body()
-            val token = body?.gstr("access_token")?.takeIf { it.isNotBlank() }
-            if (token != null) return token
-            val error = body?.gstr("error_description")?.takeIf { it.isNotBlank() }
-                ?: body?.gstr("error")?.takeIf { it.isNotBlank() }
-                ?: "VK HTTP ${response.code()}"
-            throw IllegalStateException(error)
-        }
-
-        /** True, если URL — возврат OAuth на нашу схему или уже содержит token/error. */
-        fun isRedirectUrl(url: String?): Boolean {
-            val value = url.orEmpty()
-            return value.startsWith(REDIRECT_URI, ignoreCase = true) ||
-                value.startsWith(REDIRECT_SCHEME, ignoreCase = true) ||
-                value.contains("access_token=") ||
-                value.contains("error=") ||
-                value.contains("cancel=")
+        private fun errorMessage(root: JsonElement?, raw: String): String? {
+            val obj = (root as? JsonObject)
+            obj?.gstr("error_info")?.takeIf { it.isNotBlank() }?.let { return "VK: $it" }
+            obj?.gstr("error")?.takeIf { it.isNotBlank() }?.let { return "VK: $it" }
+            obj?.gstr("error_description")?.takeIf { it.isNotBlank() }?.let { return "VK: $it" }
+            obj?.gobj("error")?.gstr("error_msg")?.takeIf { it.isNotBlank() }
+                ?.let { return "VK: $it" }
+            return raw.takeIf { it.isNotBlank() }
+                ?.take(160)
+                ?.let { "VK вернул неожиданный ответ: $it" }
         }
 
         private val streamCache = ConcurrentHashMap<String, ResolvedVkStream>()
