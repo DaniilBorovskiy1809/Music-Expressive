@@ -319,9 +319,13 @@ class SoundCloudSource : MusicSource {
             .take(6)
             .toList()
         val found = findIn(html) ?: scriptUrls.firstNotNullOfOrNull { scriptUrl ->
-            runCatching {
+            try {
                 findIn(Http.bodyString(scriptUrl, mapOf("User-Agent" to Http.BROWSER_USER_AGENT)))
-            }.getOrNull()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Throwable) {
+                null
+            }
         }
 
         if (found != null) {

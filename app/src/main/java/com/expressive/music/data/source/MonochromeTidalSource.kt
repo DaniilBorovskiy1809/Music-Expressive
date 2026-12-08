@@ -287,7 +287,7 @@ class MonochromeTidalSource : MusicSource {
                                 ?.build()
                                 ?.toString()
                                 ?: return@withTimeoutOrNull emptyList()
-                            parseSearchResponse(Http.bodyString(url), limit)
+                            parseSearchResponse(Http.bodyString(url, apiHeaders(mirror)), limit)
                         } catch (error: Throwable) {
                             failure = error
                             emptyList()
@@ -329,11 +329,11 @@ class MonochromeTidalSource : MusicSource {
                             try {
                                 val url = "$mirror/search/".toHttpUrlOrNull()
                                     ?.newBuilder()
-                                    ?.addQueryParameter("s", query)
+                                    ?.addQueryParameter("a", query)
                                     ?.build()
                                     ?.toString()
                                     ?: return@withTimeoutOrNull emptyList()
-                                parseArtistSearchResponse(Http.bodyString(url), limit)
+                                parseArtistSearchResponse(Http.bodyString(url, apiHeaders(mirror)), limit)
                             } catch (error: Throwable) {
                                 failure = error
                                 emptyList()
@@ -379,7 +379,7 @@ class MonochromeTidalSource : MusicSource {
                                     ?.build()
                                     ?.toString()
                                     ?: return@withTimeoutOrNull emptyList()
-                                parseAlbumSearchResponse(Http.bodyString(url), limit)
+                                parseAlbumSearchResponse(Http.bodyString(url, apiHeaders(mirror)), limit)
                             } catch (error: Throwable) {
                                 failure = error
                                 emptyList()
@@ -412,20 +412,46 @@ class MonochromeTidalSource : MusicSource {
             val albumId = albumKey.substringAfter('|', albumKey).trim()
             if (albumId.isBlank()) return@withContext emptyList()
             refreshInstancesIfNeeded()
-            for (mirror in cachedApi) {
-                val url = "$mirror/album/".toHttpUrlOrNull()
-                    ?.newBuilder()
-                    ?.addQueryParameter("id", albumId)
-                    ?.build()
-                    ?.toString()
-                    ?: continue
-                val found = runCatching {
-                    val body = Http.bodyString(url)
-                    parseAlbumTracks(body, albumId)
-                }.getOrNull()
-                if (!found.isNullOrEmpty()) return@withContext found
+
+            val attempts = coroutineScope {
+                cachedApi.map { mirror ->
+                    async {
+                        val started = System.currentTimeMillis()
+                        var failure: Throwable? = null
+                        val found = withTimeoutOrNull(6_000L) {
+                            try {
+                                val url = "$mirror/album/".toHttpUrlOrNull()
+                                    ?.newBuilder()
+                                    ?.addQueryParameter("id", albumId)
+                                    ?.build()
+                                    ?.toString()
+                                    ?: return@withTimeoutOrNull emptyList()
+                                parseAlbumTracks(Http.bodyString(url, apiHeaders(mirror)), albumId)
+                            } catch (error: Throwable) {
+                                failure = error
+                                emptyList()
+                            }
+                        }
+                        SearchDiagnostics.record(
+                            sourceId = "monochrome",
+                            sourceTitle = "Monochrome (TIDAL)",
+                            stage = "album-tracks",
+                            status = when {
+                                found == null -> "timeout"
+                                failure != null -> "error"
+                                found.isEmpty() -> "empty"
+                                else -> "ok"
+                            },
+                            elapsedMs = System.currentTimeMillis() - started,
+                            resultCount = found?.size ?: 0,
+                            message = failure?.let(SearchDiagnostics::errorText)
+                                ?: mirror,
+                        )
+                        found.orEmpty()
+                    }
+                }.awaitAll()
             }
-            emptyList()
+            attempts.firstOrNull { it.isNotEmpty() } ?: emptyList()
         }
 
     override suspend fun resolveUrl(url: String): List<Track> {
@@ -441,6 +467,13 @@ class MonochromeTidalSource : MusicSource {
             ),
         )
     }
+
+    private fun apiHeaders(mirror: String): Map<String, String> = mapOf(
+        "User-Agent" to Http.BROWSER_USER_AGENT,
+        "Accept" to "application/json, text/plain, */*",
+        "Referer" to "$mirror/",
+        "Origin" to mirror,
+    )
 
     private fun parseSearchResponse(body: String, limit: Int): List<Track> {
         val root = Http.json.parseToJsonElement(body) as? JsonObject ?: return emptyList()
@@ -527,7 +560,9 @@ class MonochromeTidalSource : MusicSource {
                     ?: (item["artist"] as? JsonObject)?.str("picture")
                 Artist(
                     name = name,
-                    trackCount = 0,
+                    trackCount = item.longVal("trackCount")?.toInt()
+                        ?: item.longVal("numberOfTracks")?.toInt()
+                        ?: 0,
                     artworkUri = picture?.let(::coverUrl),
                     sourceId = id,
                     sourceName = title,
