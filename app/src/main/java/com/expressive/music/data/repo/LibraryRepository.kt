@@ -13,6 +13,9 @@ import com.expressive.music.data.model.Track
 import com.expressive.music.data.repo.Mappers.toDomain
 import com.expressive.music.data.repo.Mappers.toEntity
 import com.expressive.music.data.source.LocalSource
+import com.expressive.music.data.source.MonochromeTidalSource
+import com.expressive.music.data.source.NewPipeBridge
+import com.expressive.music.data.source.YandexMusicSource
 import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -55,27 +58,27 @@ class LibraryRepository(
     suspend fun allTracks(): List<Track> {
         val localTracks = local.all()
         val localIds = localTracks.map { it.id }.toSet()
-        val completedDownloads = db.downloads().completed()
-            .filter { isLocalUriPlayable(it.localUri) }
-        val downloadedById = completedDownloads.associateBy { it.trackId }
+        val allDownloads = db.downloads().completed()
+        val downloadedById = allDownloads.associateBy { it.trackId }
 
         val saved = db.savedTracks().getAll()
             .filterNot { it.id in localIds }
             .map { entity ->
                 val domain = entity.toDomain()
                 val dl = downloadedById[domain.id]
-                if (dl?.localUri != null) {
-                    domain.copy(playbackUri = dl.localUri, isLocal = true)
+                if (dl != null && isLocalUriPlayable(dl.localUri)) {
+                    domain.copy(playbackUri = dl.localUri.orEmpty(), isLocal = true)
                 } else {
-                    domain
+                    domain.withRecoveredPlayback()
                 }
             }
         val savedIds = saved.map { it.id }.toSet()
 
-        val downloadOnly = completedDownloads
+        val downloadOnly = allDownloads
             .filterNot { it.trackId in localIds || it.trackId in savedIds }
-            .map { dl ->
-                Track(
+            .mapNotNull { dl ->
+                val localPlayable = isLocalUriPlayable(dl.localUri)
+                val track = Track(
                     id = dl.trackId,
                     title = dl.title,
                     artist = dl.artist,
@@ -84,11 +87,32 @@ class LibraryRepository(
                     playbackUri = dl.localUri.orEmpty(),
                     sourceId = "downloads",
                     sourceName = "Загрузки",
-                    isLocal = true,
-                )
+                    isLocal = localPlayable,
+                ).withRecoveredPlayback()
+                track.takeIf { localPlayable || it.playbackUri.isNotBlank() }
             }
 
         return enrich(localTracks + saved + downloadOnly)
+    }
+
+    private fun Track.withRecoveredPlayback(): Track {
+        val isLocalScheme = playbackUri.startsWith("file:") || playbackUri.startsWith("content:")
+        if (!isLocalScheme || isLocalUriPlayable(playbackUri)) return this
+        val recovered = fallbackPlaybackUri(this) ?: return this
+        return copy(playbackUri = recovered, isLocal = false)
+    }
+
+    /** Восстанавливает ленивую ссылку источника, если локальный файл пропал. */
+    private fun fallbackPlaybackUri(track: Track): String? = when {
+        track.id.startsWith("ytmusic:") ->
+            NewPipeBridge.PREFIX_YTMUSIC + track.id.removePrefix("ytmusic:")
+        track.id.startsWith("monochrome:") ->
+            MonochromeTidalSource.PREFIX + track.id.removePrefix("monochrome:")
+        track.id.startsWith("yandex:") ->
+            YandexMusicSource.PREFIX + track.id.removePrefix("yandex:")
+        track.id.startsWith("sc:") ->
+            NewPipeBridge.PREFIX_SOUNDCLOUD + "id:" + track.id.removePrefix("sc:")
+        else -> null
     }
 
     suspend fun recent(limit: Int = 20): List<Track> = enrich(local.recent(limit))
@@ -157,10 +181,12 @@ class LibraryRepository(
     }
 
     fun playlistTracks(playlistId: Long): Flow<List<Track>> =
-        db.playlists().observeTracks(playlistId).map { list -> list.map { it.toDomain() } }
+        db.playlists().observeTracks(playlistId).map { list ->
+            list.map { it.toDomain().withRecoveredPlayback() }
+        }
 
     suspend fun playlistTracksOnce(playlistId: Long): List<Track> =
-        db.playlists().tracks(playlistId).map { it.toDomain() }
+        db.playlists().tracks(playlistId).map { it.toDomain().withRecoveredPlayback() }
 
     suspend fun clearPlaylist(playlistId: Long) = db.playlists().clearPlaylist(playlistId)
 
@@ -181,7 +207,7 @@ class LibraryRepository(
 
     fun favorites(): Flow<List<Track>> =
         combine(db.favorites().observeIds(), db.savedTracks().observeAll()) { ids, saved ->
-            saved.filter { it.id in ids }.map { it.toDomain() }
+            saved.filter { it.id in ids }.map { it.toDomain().withRecoveredPlayback() }
         }
 
     suspend fun isFavorite(trackId: String): Boolean = db.favorites().isFavorite(trackId)
@@ -198,9 +224,11 @@ class LibraryRepository(
         }
     }
 
-    suspend fun savedTracks(): List<Track> = db.savedTracks().getAll().map { it.toDomain() }
+    suspend fun savedTracks(): List<Track> =
+        db.savedTracks().getAll().map { it.toDomain().withRecoveredPlayback() }
 
-    suspend fun savedTrack(trackId: String): Track? = db.savedTracks().byId(trackId)?.toDomain()
+    suspend fun savedTrack(trackId: String): Track? =
+        db.savedTracks().byId(trackId)?.toDomain()?.withRecoveredPlayback()
 
     // ------------------------------------------------------------- загрузки
 
