@@ -206,7 +206,7 @@ class YouTubeMusicSource : MusicSource {
     }
 
     private suspend fun ytmPost(path: String, payload: String): JsonObject? {
-        val hosts = listOf("https://music.youtube.com", "https://www.youtube.com")
+        val hosts = listOf("https://www.youtube.com", "https://music.youtube.com")
         for (host in hosts) {
             val request = Request.Builder()
                 .url("$host/youtubei/v1/$path?prettyPrint=false")
