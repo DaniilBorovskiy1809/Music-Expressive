@@ -54,8 +54,16 @@ object TrackLinks {
 
             "itunes" -> {
                 val id = track.id.removePrefix("itunes:").substringBefore(':')
-                id.takeIf { it.isNotBlank() }
-                    ?.let { "https://music.apple.com/us/song/${Uri.encode(it)}" }
+                val collectionId = track.albumKey
+                    ?.substringAfter('|', "")
+                    ?.takeIf { it.isNotBlank() }
+                if (id.isBlank()) {
+                    null
+                } else if (collectionId != null) {
+                    "https://music.apple.com/us/album/${Uri.encode(collectionId)}?i=${Uri.encode(id)}"
+                } else {
+                    "https://music.apple.com/us/song/${Uri.encode(id)}"
+                }
             }
 
             "audius" -> searchLink(
@@ -118,8 +126,9 @@ object TrackLinks {
 
         val album = track.album?.takeIf { it.isNotBlank() } ?: return null
         return searchLink(
-            track.sourceId,
-            listOf(track.displayArtist, album).filter { it.isNotBlank() }.joinToString(" "),
+            sourceId = track.sourceId,
+            query = listOf(track.displayArtist, album).filter { it.isNotBlank() }.joinToString(" "),
+            albumSearch = true,
         )
     }
 
@@ -140,12 +149,20 @@ object TrackLinks {
         return searchLink(track.sourceId, artist)
     }
 
-    private fun searchLink(sourceId: String, query: String): String? {
+    private fun searchLink(
+        sourceId: String,
+        query: String,
+        albumSearch: Boolean = false,
+    ): String? {
         if (query.isBlank()) return null
         val encoded = Uri.encode(query)
         return when (sourceId) {
             "ytmusic" -> "https://music.youtube.com/search?q=$encoded"
-            "soundcloud" -> "https://soundcloud.com/search/people?q=$encoded"
+            "soundcloud" -> if (albumSearch) {
+                "https://soundcloud.com/search/albums?q=$encoded"
+            } else {
+                "https://soundcloud.com/search/people?q=$encoded"
+            }
             "yandex" -> "https://music.yandex.ru/search?text=$encoded"
             "monochrome" -> "https://tidal.com/search?q=$encoded"
             "itunes" -> "https://music.apple.com/us/search?term=$encoded"
