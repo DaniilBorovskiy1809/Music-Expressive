@@ -289,7 +289,7 @@ fun LibraryScreen(
                                         ?.isLocalUriPlayable(entity.localUri) == true
                                     val track = when {
                                         saved != null && localPlayable ->
-                                            saved.copy(playbackUri = entity.localUri, isLocal = true)
+                                            saved.copy(playbackUri = entity.localUri.orEmpty(), isLocal = true)
                                         saved != null -> saved
                                         localPlayable -> Track(
                                             id = entity.trackId,
