@@ -160,8 +160,9 @@ class PlayerController(
     }
 
     fun clearVideoTextureView() {
+        val view = videoTextureView
         videoTextureView = null
-        controller?.clearVideoTextureView()
+        if (view != null) controller?.clearVideoTextureView(view)
     }
 
     private var playResolveJob: Job? = null
