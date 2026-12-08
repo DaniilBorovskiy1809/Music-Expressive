@@ -19,7 +19,9 @@ class CoverStore(
     suspend fun localPathFor(key: String): String? = coverDao.byKey(key)?.path?.takeIf { File(it).exists() }
 
     suspend fun all(): Map<String, String> =
-        coverDao.all().associate { it.key to it.path }
+        coverDao.all().mapNotNull { entity ->
+            if (File(entity.path).exists()) entity.key to entity.path else null
+        }.toMap()
 
     /** Скачивает обложку, кладёт в кэш и возвращает локальный путь. */
     suspend fun save(key: String, url: String): String? = withContext(Dispatchers.IO) {

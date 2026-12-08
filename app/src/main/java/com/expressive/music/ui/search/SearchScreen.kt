@@ -51,6 +51,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -120,6 +122,14 @@ fun SearchScreen(
                         imageVector = Icons.Default.Info,
                         contentDescription = "Диагностика поиска",
                         tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            } else {
+                IconButton(onClick = { showDiagnostics = true }) {
+                    Icon(
+                        imageVector = Icons.Default.Info,
+                        contentDescription = "Диагностика поиска",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -490,43 +500,71 @@ private fun SearchDiagnosticsDialog(
     entries: List<SearchDiagnostics.Entry>,
     onDismiss: () -> Unit,
 ) {
+    val clipboard = LocalClipboardManager.current
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Диагностика поиска") },
         text = {
-            LazyColumn(modifier = Modifier.heightIn(max = 460.dp)) {
-                items(entries.asReversed()) { entry ->
-                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
-                        Text(
-                            text = "${entry.sourceTitle} · ${entry.stage}",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        val color = when (entry.status) {
-                            "ok" -> MaterialTheme.colorScheme.primary
-                            "empty" -> MaterialTheme.colorScheme.onSurfaceVariant
-                            else -> MaterialTheme.colorScheme.error
-                        }
-                        Text(
-                            text = "${entry.status.uppercase()} · ${entry.resultCount} рез. · ${entry.elapsedMs} мс",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = color,
-                        )
-                        entry.message?.takeIf { it.isNotBlank() }?.let { message ->
+            if (entries.isEmpty()) {
+                Text(
+                    "Пока пусто. Выполните поиск — здесь появятся этапы, ошибки и время ответа каждого источника.\n\n" +
+                        "Для разработчика те же строки пишутся в Logcat с тегом ${SearchDiagnostics.TAG}.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            } else {
+                LazyColumn(modifier = Modifier.heightIn(max = 460.dp)) {
+                    items(entries.asReversed()) { entry ->
+                        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
                             Text(
-                                text = message,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 5,
-                                overflow = TextOverflow.Ellipsis,
+                                text = "${entry.sourceTitle} · ${entry.stage}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
                             )
+                            val color = when (entry.status) {
+                                "ok" -> MaterialTheme.colorScheme.primary
+                                "empty" -> MaterialTheme.colorScheme.onSurfaceVariant
+                                else -> MaterialTheme.colorScheme.error
+                            }
+                            Text(
+                                text = "${entry.status.uppercase()} · ${entry.resultCount} рез. · ${entry.elapsedMs} мс",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = color,
+                            )
+                            entry.message?.takeIf { it.isNotBlank() }?.let { message ->
+                                Text(
+                                    text = message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 5,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Закрыть") }
+            Row {
+                if (entries.isNotEmpty()) {
+                    TextButton(
+                        onClick = {
+                            val report = buildString {
+                                appendLine("ExpressiveMusic search diagnostics")
+                                entries.asReversed().forEach { entry ->
+                                    appendLine(
+                                        "${entry.sourceTitle} [${entry.stage}] ${entry.status} " +
+                                            "count=${entry.resultCount} ${entry.elapsedMs}ms" +
+                                            entry.message?.let { " — $it" }.orEmpty(),
+                                    )
+                                }
+                            }
+                            clipboard.setText(AnnotatedString(report))
+                        },
+                    ) { Text("Скопировать") }
+                }
+                TextButton(onClick = onDismiss) { Text("Закрыть") }
+            }
         },
     )
 }

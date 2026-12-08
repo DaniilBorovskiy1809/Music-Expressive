@@ -526,7 +526,7 @@ fun SettingsScreen(
                     ActionSettingRow(
                         icon = Icons.Default.CleaningServices,
                         title = "Очистить кэш",
-                        subtitle = "Обложки, тексты и временные файлы",
+                        subtitle = "Кэш изображений, обновления и тексты",
                         badgeText = formatBytes(state.cacheSizeBytes),
                         onClick = viewModel::clearCache,
                     )

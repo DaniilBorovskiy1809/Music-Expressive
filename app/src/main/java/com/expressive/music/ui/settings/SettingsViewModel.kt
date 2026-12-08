@@ -335,10 +335,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 File(app.cacheDir, "updates").deleteRecursively()
                 File(app.cacheDir, "image_cache").deleteRecursively()
                 File(app.filesDir, "lyrics").deleteRecursively()
-                File(app.filesDir, "covers").deleteRecursively()
+                // filesDir/covers — это офлайн-обложки скачанных треков, а не
+                // временный кэш. Их удаление оставляло «скачанное» без иконок.
             }
             refreshCacheSize()
-            _state.value = _state.value.copy(statusMessage = "Кэш обложек и текстов очищен")
+            _state.value = _state.value.copy(statusMessage = "Кэш обновлений и изображений очищен")
         }
     }
 
@@ -352,8 +353,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 val app = getApplication<Application>()
                 dirSize(File(app.cacheDir, "updates")) +
                     dirSize(File(app.cacheDir, "image_cache")) +
-                    dirSize(File(app.filesDir, "lyrics")) +
-                    dirSize(File(app.filesDir, "covers"))
+                    dirSize(File(app.filesDir, "lyrics"))
             }
             _state.value = _state.value.copy(cacheSizeBytes = bytes)
         }

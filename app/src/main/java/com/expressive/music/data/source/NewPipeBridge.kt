@@ -312,6 +312,23 @@ object NewPipeBridge {
             probeCache.remove(lazyUri)
         }
 
+        // SoundCloud после смены плеера часто не отдаёт поток через NewPipe.
+        // Сначала пробуем официальный api-v2, затем оставляем NewPipe как резерв.
+        if (lazyUri.startsWith(PREFIX_SOUNDCLOUD)) {
+            val direct = runCatching {
+                SoundCloudSource.resolveDirectStream(lazyUri)
+            }.getOrNull()
+            if (!direct.isNullOrBlank()) {
+                streamUrlCache[lazyUri] = direct to now
+                probeCache[lazyUri] = AudioProbe(
+                    url = direct,
+                    codec = if (direct.contains(".m3u8", ignoreCase = true)) "HLS" else "AAC",
+                    bitrateKbps = null,
+                )
+                return@withContext direct
+            }
+        }
+
         ensureInitialized()
         val (service, targetUrl) = when {
             lazyUri.startsWith(PREFIX_YTMUSIC) -> {

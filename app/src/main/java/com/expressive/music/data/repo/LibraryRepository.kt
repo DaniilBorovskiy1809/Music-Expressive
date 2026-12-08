@@ -1,5 +1,7 @@
 package com.expressive.music.data.repo
 
+import android.content.Context
+import android.net.Uri
 import com.expressive.music.data.db.FavoriteEntity
 import com.expressive.music.data.db.MusicDatabase
 import com.expressive.music.data.db.PlaylistTrackCrossRef
@@ -11,6 +13,7 @@ import com.expressive.music.data.model.Track
 import com.expressive.music.data.repo.Mappers.toDomain
 import com.expressive.music.data.repo.Mappers.toEntity
 import com.expressive.music.data.source.LocalSource
+import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -27,14 +30,33 @@ class LibraryRepository(
     private val db: MusicDatabase,
     private val local: LocalSource,
     private val covers: CoverStore,
+    private val context: Context,
 ) {
+
+    /** Проверяет, что офлайн-файл ещё существует и доступен для чтения. */
+    fun isLocalUriPlayable(uri: String?): Boolean {
+        if (uri.isNullOrBlank()) return false
+        return runCatching {
+            when {
+                uri.startsWith("file:") -> {
+                    val path = Uri.parse(uri).path ?: return false
+                    File(path).exists()
+                }
+                uri.startsWith("content:") -> {
+                    context.contentResolver.openAssetFileDescriptor(Uri.parse(uri), "r")
+                        ?.use { true } ?: false
+                }
+                else -> false
+            }
+        }.getOrDefault(false)
+    }
 
     /** Всё, что слушаем: файлы устройства + сохранённые и скачанные треки. */
     suspend fun allTracks(): List<Track> {
         val localTracks = local.all()
         val localIds = localTracks.map { it.id }.toSet()
         val completedDownloads = db.downloads().completed()
-            .filter { !it.localUri.isNullOrBlank() }
+            .filter { isLocalUriPlayable(it.localUri) }
         val downloadedById = completedDownloads.associateBy { it.trackId }
 
         val saved = db.savedTracks().getAll()

@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.expressive.music.BuildConfig
 import com.expressive.music.MusicApp
 import com.expressive.music.data.model.Album
+import com.expressive.music.data.model.MusicContentFilter
 import com.expressive.music.data.model.Track
 import com.expressive.music.data.model.TrackKeys
 import com.expressive.music.data.update.AppUpdater
@@ -159,11 +160,13 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     val enrichedRecent = container.library.enrich(recent)
 
                     val dailyMix = interleaveByArtist(
-                        buildList {
-                            addAll(favorites)
-                            addAll(enrichedRecent)
-                            addAll(allLibrary.take(30))
-                        }.distinctBy { it.lyricsKey }.shuffled()
+                        MusicContentFilter.filterMusic(
+                            buildList {
+                                addAll(favorites)
+                                addAll(enrichedRecent)
+                                addAll(allLibrary.take(30))
+                            }.distinctBy { it.lyricsKey }.shuffled(),
+                        ),
                     ).take(24)
 
                     _state.value.copy(
@@ -215,7 +218,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.IO) {
                     val current = _state.value
                     val disliked = container.preferences.dislikedIdsOnce()
-                    val allLibrary = container.library.allTracks().filterNot { it.id in disliked }
+                    val allLibrary = MusicContentFilter.filterMusic(
+                        container.library.allTracks().filterNot { it.id in disliked },
+                    )
                     val offlinePool = allLibrary.filter { it.isLocal }.distinctBy { it.lyricsKey }.shuffled()
 
                     if (current.offlineMode) {
@@ -246,7 +251,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }.distinct().take(3)
 
-                    val tidalSource = container.sources.firstOrNull { it.id == "tidal" }
+                    val monochromeSource = container.sources.firstOrNull { it.id == "monochrome" }
                     val onlinePool = coroutineScope {
                         val jobs = seedQueries.flatMap { q ->
                             listOf(
@@ -255,13 +260,16 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                                         .getOrDefault(emptyList())
                                 },
                                 async {
-                                    runCatching { tidalSource?.search(q, limit = 10).orEmpty() }
+                                    runCatching { monochromeSource?.search(q, limit = 10).orEmpty() }
                                         .getOrDefault(emptyList())
                                 },
                             )
                         }
                         jobs.flatMap { it.await() }
-                    }.filterNot { it.id in disliked }.distinctBy { it.lyricsKey }.shuffled()
+                    }.filterNot { it.id in disliked }
+                        .distinctBy { it.lyricsKey }
+                        .filter(MusicContentFilter::isMusic)
+                        .shuffled()
 
                     val familiarPool = buildList {
                         addAll(current.favorites.shuffled())
@@ -291,7 +299,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         combined
                     }
 
-                    interleaveByArtist(fallback.shuffled()).take(32)
+                    interleaveByArtist(
+                        MusicContentFilter.filterMusic(fallback.shuffled()),
+                    ).take(32)
                 }
             }.getOrDefault(emptyList())
 
@@ -315,14 +325,16 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val tracks = runCatching {
                 withContext(Dispatchers.IO) {
                     val disliked = container.preferences.dislikedIdsOnce()
-                    val tidal = container.sources.firstOrNull { it.id == "tidal" }
+                    val monochrome = container.sources.firstOrNull { it.id == "monochrome" }
                     val found = coroutineScope {
                         val a = async { runCatching { container.ytMusicSource.search("top hits 2026 chart", limit = 15) }.getOrDefault(emptyList()) }
-                        val b = async { runCatching { tidal?.search("top hits chart", limit = 15).orEmpty() }.getOrDefault(emptyList()) }
+                        val b = async { runCatching { monochrome?.search("top hits chart", limit = 15).orEmpty() }.getOrDefault(emptyList()) }
                         a.await() + b.await()
                     }
                     interleaveByArtist(
-                        found.filterNot { it.id in disliked }.distinctBy { it.lyricsKey }.shuffled()
+                        MusicContentFilter.filterMusic(
+                            found.filterNot { it.id in disliked }.distinctBy { it.lyricsKey }.shuffled(),
+                        ),
                     ).take(30)
                 }
             }.getOrDefault(emptyList())

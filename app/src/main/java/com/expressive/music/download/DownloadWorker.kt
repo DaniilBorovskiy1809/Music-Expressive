@@ -125,11 +125,13 @@ class DownloadWorker(
                 downloads.updateProgress(trackId, 100, now)
                 downloads.updateResult(trackId, DownloadEntity.STATUS_DONE, target.toString(), now)
 
-                // Обновляем saved_tracks локальной ссылкой, чтобы трек сразу играл офлайн
+                // Оставляем в saved_tracks сетевую ссылку: LibraryRepository
+                // подставит локальный файл, только если он реально существует.
+                // Так очистка кэша или удаление файла не ломает воспроизведение.
                 val existingSaved = container.database.savedTracks().byId(trackId)
                 container.database.savedTracks().upsert(
                     existingSaved?.copy(
-                        playbackUri = target.toString(),
+                        playbackUri = url,
                         isLocal = true,
                     ) ?: SavedTrackEntity(
                         id = trackId,
@@ -138,7 +140,7 @@ class DownloadWorker(
                         album = album,
                         albumKey = albumKey,
                         artworkUri = artwork,
-                        playbackUri = target.toString(),
+                        playbackUri = url,
                         sourceId = sourceId,
                         sourceName = sourceName,
                         durationMs = durationMs,

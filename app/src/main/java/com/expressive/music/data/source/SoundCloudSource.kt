@@ -17,6 +17,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Request
 
 /**
  * SoundCloud: полноценный поиск по трекам, исполнителям и плейлистам/сетам.
@@ -238,6 +239,9 @@ class SoundCloudSource : MusicSource {
         mapOf(
             "User-Agent" to Http.BROWSER_USER_AGENT,
             "Accept" to "application/json",
+            "Accept-Language" to "ru,en;q=0.8",
+            "Referer" to "https://soundcloud.com/",
+            "Origin" to "https://soundcloud.com",
         ),
     )
 
@@ -250,7 +254,7 @@ class SoundCloudSource : MusicSource {
         val artist = user?.str("username")?.trim()?.takeIf { it.isNotBlank() } ?: "SoundCloud"
         val artwork = item.str("artwork_url")?.replace("-large.", "-t500x500.")
             ?: user?.str("avatar_url")?.replace("-large.", "-t500x500.")
-        return Track(
+        val track = Track(
             id = "sc:$numericId",
             title = trackTitle,
             artist = artist,
@@ -260,6 +264,7 @@ class SoundCloudSource : MusicSource {
             sourceId = id,
             sourceName = title,
         )
+        return track
     }
 
     private fun parseDirectAlbum(item: JsonObject): Album? {
@@ -288,66 +293,7 @@ class SoundCloudSource : MusicSource {
         )
     }
 
-    private suspend fun soundCloudClientId(): String? {
-        val now = System.currentTimeMillis()
-        cachedClientId?.let { (id, savedAt) ->
-            if (now - savedAt < CLIENT_ID_TTL_MS) return id
-        }
-
-        val html = Http.bodyString(
-            "https://soundcloud.com/",
-            mapOf(
-                "User-Agent" to Http.BROWSER_USER_AGENT,
-                "Accept-Language" to "ru,en;q=0.8",
-            ),
-        )
-        val patterns = listOf(
-            Regex("client_id=([a-zA-Z0-9]{32})"),
-            Regex("\"client_id\"\\s*:\\s*\"([a-zA-Z0-9]{32})\""),
-            Regex("clientId\\s*:\\s*\"([a-zA-Z0-9]{32})\""),
-        )
-
-        fun findIn(text: String): String? = patterns.firstNotNullOfOrNull { regex ->
-            regex.find(text)?.groupValues?.getOrNull(1)
-        }
-
-        // Иногда client_id лежит не в HTML, а в подключённом скрипте.
-        val scriptUrls = Regex("https://a-v2\\.sndcdn\\.com/assets/[A-Za-z0-9_./-]+\\.js")
-            .findAll(html)
-            .map { it.value }
-            .distinct()
-            .take(6)
-            .toList()
-        val found = findIn(html) ?: scriptUrls.firstNotNullOfOrNull { scriptUrl ->
-            try {
-                findIn(Http.bodyString(scriptUrl, mapOf("User-Agent" to Http.BROWSER_USER_AGENT)))
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Throwable) {
-                null
-            }
-        }
-
-        if (found != null) {
-            cachedClientId = found to now
-            SearchDiagnostics.record(
-                sourceId = id,
-                sourceTitle = title,
-                stage = "client_id",
-                status = "ok",
-                message = "получен из soundcloud.com",
-            )
-        } else {
-            SearchDiagnostics.record(
-                sourceId = id,
-                sourceTitle = title,
-                stage = "client_id",
-                status = "error",
-                message = "client_id не найден (${html.length} символов, ${scriptUrls.size} скриптов)",
-            )
-        }
-        return found
-    }
+    private suspend fun soundCloudClientId(): String? = clientId()
 
     /**
      * Один запрос к источнику с отдельным таймаутом и записью в диагностику.
@@ -397,10 +343,220 @@ class SoundCloudSource : MusicSource {
     private fun JsonObject.bool(key: String): Boolean? =
         (this[key] as? JsonPrimitive)?.booleanOrNull
 
-    private companion object {
-        const val CLIENT_ID_TTL_MS = 30 * 60 * 1000L
+    companion object {
+        private const val CLIENT_ID_TTL_MS = 30 * 60 * 1000L
+        private const val API = "https://api-v2.soundcloud.com"
 
         @Volatile
-        var cachedClientId: Pair<String, Long>? = null
+        private var cachedClientId: Pair<String, Long>? = null
+
+        /**
+         * Новый мобильный сайт SoundCloud отдаёт clientId в HTML, а не в
+         * старых a-v2-скриптах. Пробуем m.soundcloud.com и звуковой домен,
+         * затем сканируем Next.js-чанки, если идентификатора нет в разметке.
+         */
+        internal suspend fun clientId(): String? {
+            val now = System.currentTimeMillis()
+            cachedClientId?.let { (value, savedAt) ->
+                if (now - savedAt < CLIENT_ID_TTL_MS) return value
+            }
+
+            val headers = mapOf(
+                "User-Agent" to Http.BROWSER_USER_AGENT,
+                "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "Accept-Language" to "ru,en;q=0.8",
+            )
+            var html = ""
+            var lastError: Throwable? = null
+            for (page in listOf("https://m.soundcloud.com/", "https://soundcloud.com/")) {
+                try {
+                    html = Http.bodyString(page, headers)
+                    if (html.isNotBlank()) break
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Throwable) {
+                    lastError = error
+                }
+            }
+            if (html.isBlank()) {
+                SearchDiagnostics.record(
+                    sourceId = "soundcloud",
+                    sourceTitle = "SoundCloud",
+                    stage = "client_id",
+                    status = "error",
+                    message = lastError?.let(SearchDiagnostics::errorText) ?: "пустой HTML",
+                )
+                return null
+            }
+
+            val patterns = listOf(
+                Regex("""client_id=([a-zA-Z0-9]{32})"""),
+                Regex("""["']client_id["']\s*:\s*["']([a-zA-Z0-9]{32})["']"""),
+                Regex("""clientId["']?\s*[:=]\s*["']([a-zA-Z0-9]{32})["']"""),
+            )
+            fun findIn(text: String): String? = patterns.firstNotNullOfOrNull { regex ->
+                regex.find(text)?.groupValues?.getOrNull(1)
+            }
+
+            val scriptUrls = Regex(
+                """https://(?:a-v2|m)\.sndcdn\.com/[A-Za-z0-9_./-]+\.js""",
+            ).findAll(html)
+                .map { it.value }
+                .distinct()
+                .take(10)
+                .toList()
+
+            var found = findIn(html)
+            var foundInScript = false
+            if (found == null) {
+                for (scriptUrl in scriptUrls) {
+                    try {
+                        found = findIn(
+                            Http.bodyString(
+                                scriptUrl,
+                                mapOf("User-Agent" to Http.BROWSER_USER_AGENT),
+                            ),
+                        )
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Throwable) {
+                        found = null
+                    }
+                    if (found != null) {
+                        foundInScript = true
+                        break
+                    }
+                }
+            }
+
+            if (found != null) {
+                cachedClientId = found to now
+                SearchDiagnostics.record(
+                    sourceId = "soundcloud",
+                    sourceTitle = "SoundCloud",
+                    stage = "client_id",
+                    status = "ok",
+                    message = if (foundInScript) "получен из JS" else "получен из HTML",
+                )
+            } else {
+                SearchDiagnostics.record(
+                    sourceId = "soundcloud",
+                    sourceTitle = "SoundCloud",
+                    stage = "client_id",
+                    status = "error",
+                    message = "client_id не найден (${html.length} символов, ${scriptUrls.size} скриптов)",
+                )
+            }
+            return found
+        }
+
+        /**
+         * Прямое получение аудиопотока SoundCloud. Нужно как резерв, потому
+         * что NewPipe после изменения SoundCloud периодически не отдаёт поток.
+         * Для HLS возвращается m3u8 (ExoPlayer HLS умеет его открыть).
+         */
+        internal suspend fun resolveDirectStream(lazyUri: String): String? {
+            val raw = lazyUri.removePrefix(NewPipeBridge.PREFIX_SOUNDCLOUD).trim()
+            if (raw.isBlank()) return null
+            val clientId = clientId() ?: return null
+            val headers = mapOf(
+                "User-Agent" to Http.BROWSER_USER_AGENT,
+                "Accept" to "application/json",
+                "Referer" to "https://soundcloud.com/",
+                "Origin" to "https://soundcloud.com",
+            )
+
+            val trackUrl = if (raw.startsWith("http", ignoreCase = true)) {
+                "$API/resolve".toHttpUrlOrNull()
+                    ?.newBuilder()
+                    ?.addQueryParameter("url", raw)
+                    ?.addQueryParameter("client_id", clientId)
+                    ?.build()
+                    ?.toString()
+            } else {
+                val id = raw.removePrefix("id:").removePrefix("track:")
+                "$API/tracks/$id".toHttpUrlOrNull()
+                    ?.newBuilder()
+                    ?.addQueryParameter("client_id", clientId)
+                    ?.build()
+                    ?.toString()
+            } ?: return null
+
+            val track = try {
+                Http.json.parseToJsonElement(Http.bodyString(trackUrl, headers)) as? JsonObject
+            } catch (_: Throwable) {
+                null
+            } ?: return null
+            if (track.boolOf("streamable") == false) return null
+
+            val authorization = track.textOf("track_authorization").orEmpty()
+            val transcodings = ((track["media"] as? JsonObject)
+                ?.get("transcodings") as? JsonArray)
+                ?.filterIsInstance<JsonObject>()
+                .orEmpty()
+            val candidates = transcodings.sortedWith(
+                compareByDescending<JsonObject> { transcodingScore(it) },
+            )
+
+            for (transcoding in candidates) {
+                val transcodingUrl = transcoding.textOf("url") ?: continue
+                val mediaUrl = transcodingUrl.toHttpUrlOrNull()
+                    ?.newBuilder()
+                    ?.addQueryParameter("client_id", clientId)
+                    ?.apply {
+                        if (authorization.isNotBlank()) {
+                            addQueryParameter("track_authorization", authorization)
+                        }
+                    }
+                    ?.build()
+                    ?.toString()
+                    ?: continue
+                resolveMediaUrl(mediaUrl)?.let { return it }
+            }
+            return null
+        }
+
+        private fun transcodingScore(item: JsonObject): Int {
+            val protocol = (item["format"] as? JsonObject)?.textOf("protocol").orEmpty()
+            val quality = item.textOf("quality").orEmpty()
+            var score = when {
+                protocol == "progressive" -> 100
+                protocol == "hls" -> 40
+                else -> 10
+            }
+            if (quality == "sq") score += 20
+            if (quality == "lq") score += 5
+            return score
+        }
+
+        private suspend fun resolveMediaUrl(mediaUrl: String): String? {
+            val request = Request.Builder()
+                .url(mediaUrl)
+                .header("User-Agent", Http.BROWSER_USER_AGENT)
+                .header("Accept", "*/*")
+                .header("Referer", "https://soundcloud.com/")
+                .header("Origin", "https://soundcloud.com")
+                .build()
+            return Http.newCall(request).use { response ->
+                if (!response.isSuccessful) return null
+                val finalUrl = response.request.url.toString()
+                if (finalUrl != mediaUrl) return finalUrl
+                val body = runCatching { response.body?.string().orEmpty() }.getOrDefault("")
+                if (body.trimStart().startsWith("#EXTM3U")) return finalUrl
+                val obj = runCatching {
+                    Http.json.parseToJsonElement(body) as? JsonObject
+                }.getOrNull()
+                val fromJson = obj?.textOf("url")
+                    ?: obj?.textOf("redirect")
+                    ?: obj?.textOf("location")
+                fromJson?.takeIf { it.startsWith("http") }
+            }
+        }
+
+        private fun JsonObject.textOf(key: String): String? =
+            (this[key] as? JsonPrimitive)?.contentOrNull
+
+        private fun JsonObject.boolOf(key: String): Boolean? =
+            (this[key] as? JsonPrimitive)?.booleanOrNull
     }
 }

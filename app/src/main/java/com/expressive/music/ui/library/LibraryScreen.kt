@@ -285,17 +285,19 @@ fun LibraryScreen(
                             onOpen = { entity ->
                                 scope.launch {
                                     val saved = container?.library?.savedTrack(entity.trackId)
+                                    val localPlayable = container?.library
+                                        ?.isLocalUriPlayable(entity.localUri) == true
                                     val track = when {
-                                        saved != null && !entity.localUri.isNullOrBlank() ->
+                                        saved != null && localPlayable ->
                                             saved.copy(playbackUri = entity.localUri, isLocal = true)
                                         saved != null -> saved
-                                        !entity.localUri.isNullOrBlank() -> Track(
+                                        localPlayable -> Track(
                                             id = entity.trackId,
                                             title = entity.title,
                                             artist = entity.artist,
                                             album = entity.album,
                                             artworkUri = entity.artworkUri,
-                                            playbackUri = entity.localUri,
+                                            playbackUri = entity.localUri.orEmpty(),
                                             sourceId = "downloads",
                                             sourceName = "Загрузки",
                                             isLocal = true,

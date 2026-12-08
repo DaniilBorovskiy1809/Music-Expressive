@@ -31,10 +31,18 @@ class MonochromeTidalSource : MusicSource {
 
     companion object {
         const val PREFIX = "monochrome://"
+
+        /**
+         * Новый официальный API Monochrome. Старые зеркала из instances.json
+         * массово умерли, поэтому этот адрес всегда идёт первым и не может быть
+         * вытеснен устаревшим списком.
+         */
+        private const val PRIMARY_API = "https://tracks.monochrome.st"
         private const val INSTANCES_JSON_URL =
             "https://raw.githubusercontent.com/monochrome-music/monochrome/main/public/instances.json"
 
         private val defaultApiInstances = listOf(
+            PRIMARY_API,
             "https://eu-central.monochrome.tf",
             "https://us-west.monochrome.tf",
             "https://arran.monochrome.tf",
@@ -48,6 +56,7 @@ class MonochromeTidalSource : MusicSource {
         )
 
         private val defaultStreamInstances = listOf(
+            PRIMARY_API,
             "https://arran.monochrome.tf",
             "https://triton.squid.wtf",
             "https://hifi.p1nkhamster.xyz",
@@ -87,6 +96,12 @@ class MonochromeTidalSource : MusicSource {
             streamCache.clear()
         }
 
+        private fun mergeInstances(fetched: List<String>): List<String> =
+            (listOf(PRIMARY_API) + fetched)
+                .map { it.trim().trimEnd('/') }
+                .filter { it.startsWith("http") }
+                .distinct()
+
         private suspend fun refreshInstancesIfNeeded() {
             val now = System.currentTimeMillis()
             if (now - lastInstancesFetchMs < 15 * 60 * 1000L) return
@@ -101,15 +116,15 @@ class MonochromeTidalSource : MusicSource {
                 val stream = (obj["streaming"] as? JsonArray)
                     ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trimEnd('/') }
                     ?.filter { it.startsWith("http") }
-                if (!api.isNullOrEmpty()) cachedApi = api
-                if (!stream.isNullOrEmpty()) cachedStream = stream
+                if (!api.isNullOrEmpty()) cachedApi = mergeInstances(api)
+                if (!stream.isNullOrEmpty()) cachedStream = mergeInstances(stream)
                 SearchDiagnostics.record(
                     sourceId = "monochrome",
                     sourceTitle = "Monochrome (TIDAL)",
                     stage = "instances",
                     status = "ok",
                     resultCount = cachedApi.size,
-                    message = "api=${cachedApi.size}, stream=${cachedStream.size}",
+                    message = "api=${cachedApi.size}, stream=${cachedStream.size}, primary=$PRIMARY_API",
                 )
             }.onFailure { error ->
                 SearchDiagnostics.record(
@@ -157,6 +172,18 @@ class MonochromeTidalSource : MusicSource {
 
                 refreshInstancesIfNeeded()
                 for (mirror in cachedStream) {
+                    // Новый API отдаёт файл напрямую: /track/{id}. Проверяем
+                    // Range-запросом, чтобы не скачивать весь FLAC в память.
+                    val directUrl = "$mirror/track/$trackId"
+                    val direct = runCatching {
+                        probeDirectStream(directUrl, qualities.first())
+                    }.getOrNull()
+                    if (direct != null) {
+                        streamCache[cacheKey] = direct to now
+                        return@withContext direct
+                    }
+
+                    // Старые зеркала отвечают JSON с манифестом: /track/?id=...&quality=...
                     for (manifestQuality in qualities) {
                         val reqUrl = "$mirror/track/".toHttpUrlOrNull()
                             ?.newBuilder()
@@ -179,6 +206,40 @@ class MonochromeTidalSource : MusicSource {
                 }
                 null
             }
+
+        private suspend fun probeDirectStream(
+            url: String,
+            requestedQuality: String,
+        ): TidalStream? {
+            val request = okhttp3.Request.Builder()
+                .url(url)
+                .header("User-Agent", Http.BROWSER_USER_AGENT)
+                .header("Accept", "audio/*,application/octet-stream;q=0.9,*/*;q=0.8")
+                .header("Range", "bytes=0-1")
+                .build()
+            Http.newCall(request).use { response ->
+                if (response.code !in 200..299) return null
+                val contentType = response.header("Content-Type").orEmpty().lowercase()
+                val looksAudio = contentType.startsWith("audio/") ||
+                    contentType.contains("flac") ||
+                    contentType.contains("octet-stream") ||
+                    contentType.contains("mpegurl")
+                if (!looksAudio) return null
+                return TidalStream(
+                    url = url,
+                    codec = codecFromContentType(contentType) ?: "FLAC",
+                    manifestQuality = requestedQuality,
+                )
+            }
+        }
+
+        private fun codecFromContentType(contentType: String): String? = when {
+            contentType.contains("flac") -> "FLAC"
+            contentType.contains("mpegurl") || contentType.contains("m3u8") -> "FLAC"
+            contentType.contains("mpeg") || contentType.contains("mp3") -> "MP3"
+            contentType.contains("mp4") || contentType.contains("aac") -> "AAC"
+            else -> null
+        }
 
         suspend fun inspect(lazyUri: String): StreamProbe? = withContext(Dispatchers.IO) {
             val stream = resolveStream(lazyUri) ?: return@withContext null
@@ -281,13 +342,13 @@ class MonochromeTidalSource : MusicSource {
                     var failure: Throwable? = null
                     val found = withTimeoutOrNull(4_000L) {
                         try {
-                            val url = "$mirror/search/".toHttpUrlOrNull()
-                                ?.newBuilder()
-                                ?.addQueryParameter("s", query)
-                                ?.build()
-                                ?.toString()
-                                ?: return@withTimeoutOrNull emptyList()
-                            parseSearchResponse(Http.bodyString(url, apiHeaders(mirror)), limit)
+                            val body = searchBody(
+                                mirror = mirror,
+                                newPath = "search/tracks",
+                                oldParameter = "s",
+                                query = query,
+                            )
+                            parseSearchResponse(body, limit)
                         } catch (error: Throwable) {
                             failure = error
                             emptyList()
@@ -327,13 +388,13 @@ class MonochromeTidalSource : MusicSource {
                         var failure: Throwable? = null
                         val found = withTimeoutOrNull(4_000L) {
                             try {
-                                val url = "$mirror/search/".toHttpUrlOrNull()
-                                    ?.newBuilder()
-                                    ?.addQueryParameter("a", query)
-                                    ?.build()
-                                    ?.toString()
-                                    ?: return@withTimeoutOrNull emptyList()
-                                parseArtistSearchResponse(Http.bodyString(url, apiHeaders(mirror)), limit)
+                                val body = searchBody(
+                                    mirror = mirror,
+                                    newPath = "search/artists",
+                                    oldParameter = "a",
+                                    query = query,
+                                )
+                                parseArtistSearchResponse(body, limit)
                             } catch (error: Throwable) {
                                 failure = error
                                 emptyList()
@@ -373,13 +434,13 @@ class MonochromeTidalSource : MusicSource {
                         var failure: Throwable? = null
                         val found = withTimeoutOrNull(4_000L) {
                             try {
-                                val url = "$mirror/search/".toHttpUrlOrNull()
-                                    ?.newBuilder()
-                                    ?.addQueryParameter("al", query)
-                                    ?.build()
-                                    ?.toString()
-                                    ?: return@withTimeoutOrNull emptyList()
-                                parseAlbumSearchResponse(Http.bodyString(url, apiHeaders(mirror)), limit)
+                                val body = searchBody(
+                                    mirror = mirror,
+                                    newPath = "search/releases",
+                                    oldParameter = "al",
+                                    query = query,
+                                )
+                                parseAlbumSearchResponse(body, limit)
                             } catch (error: Throwable) {
                                 failure = error
                                 emptyList()
@@ -420,13 +481,8 @@ class MonochromeTidalSource : MusicSource {
                         var failure: Throwable? = null
                         val found = withTimeoutOrNull(6_000L) {
                             try {
-                                val url = "$mirror/album/".toHttpUrlOrNull()
-                                    ?.newBuilder()
-                                    ?.addQueryParameter("id", albumId)
-                                    ?.build()
-                                    ?.toString()
-                                    ?: return@withTimeoutOrNull emptyList()
-                                parseAlbumTracks(Http.bodyString(url, apiHeaders(mirror)), albumId)
+                                val body = albumBody(mirror, albumId)
+                                parseAlbumTracks(body, albumId)
                             } catch (error: Throwable) {
                                 failure = error
                                 emptyList()
@@ -468,6 +524,53 @@ class MonochromeTidalSource : MusicSource {
         )
     }
 
+    private suspend fun searchBody(
+        mirror: String,
+        newPath: String,
+        oldParameter: String,
+        query: String,
+    ): String {
+        // Новый API: /search/tracks|releases|artists?q=...
+        val newUrl = "$mirror/$newPath".toHttpUrlOrNull()
+            ?.newBuilder()
+            ?.addQueryParameter("q", query)
+            ?.addQueryParameter("limit", "50")
+            ?.build()
+            ?.toString()
+        if (newUrl != null) {
+            try {
+                return Http.bodyString(newUrl, apiHeaders(mirror))
+            } catch (_: Throwable) {
+                // Старое зеркало — пробуем его исторический /search/?s=...
+            }
+        }
+
+        val oldUrl = "$mirror/search/".toHttpUrlOrNull()
+            ?.newBuilder()
+            ?.addQueryParameter(oldParameter, query)
+            ?.build()
+            ?.toString()
+            ?: error("Некорректный адрес Monochrome: $mirror")
+        return Http.bodyString(oldUrl, apiHeaders(mirror))
+    }
+
+    private suspend fun albumBody(mirror: String, albumId: String): String {
+        // Новый API: /releases/{id}; старые зеркала: /album/?id=...
+        val newUrl = "$mirror/releases/$albumId"
+        try {
+            return Http.bodyString(newUrl, apiHeaders(mirror))
+        } catch (_: Throwable) {
+            // fallback ниже
+        }
+        val oldUrl = "$mirror/album/".toHttpUrlOrNull()
+            ?.newBuilder()
+            ?.addQueryParameter("id", albumId)
+            ?.build()
+            ?.toString()
+            ?: error("Некорректный адрес Monochrome: $mirror")
+        return Http.bodyString(oldUrl, apiHeaders(mirror))
+    }
+
     private fun apiHeaders(mirror: String): Map<String, String> = mapOf(
         "User-Agent" to Http.BROWSER_USER_AGENT,
         "Accept" to "application/json, text/plain, */*",
@@ -478,42 +581,46 @@ class MonochromeTidalSource : MusicSource {
     private fun parseSearchResponse(body: String, limit: Int): List<Track> {
         val root = Http.json.parseToJsonElement(body) as? JsonObject ?: return emptyList()
         val data = (root["data"] as? JsonObject) ?: root
-        val items = (data["items"] as? JsonArray)
-            ?: ((data["tracks"] as? JsonObject)?.get("items") as? JsonArray)
-            ?: return emptyList()
+        val tracksNode = data["tracks"]
+        val items = when (tracksNode) {
+            is JsonArray -> tracksNode
+            is JsonObject -> (tracksNode["items"] as? JsonArray) ?: (data["items"] as? JsonArray)
+            else -> data["items"] as? JsonArray
+        } ?: return emptyList()
 
-        return items.filterIsInstance<JsonObject>().take(limit).mapNotNull(::parseTidalTrack)
+        return items.filterIsInstance<JsonObject>()
+            .take(limit)
+            .mapNotNull(::parseTidalTrack)
     }
 
     private fun parseAlbumSearchResponse(body: String, limit: Int): List<Album> {
         val root = Http.json.parseToJsonElement(body) as? JsonObject ?: return emptyList()
         val data = (root["data"] as? JsonObject) ?: root
-        val albumsNode = data["albums"] ?: data["items"]
+        val albumsNode = data["releases"] ?: data["albums"] ?: data["items"]
         val items = when (albumsNode) {
-            is JsonObject -> (albumsNode["items"] as? JsonArray) ?: (albumsNode["albums"] as? JsonArray)
+            is JsonObject -> (albumsNode["items"] as? JsonArray)
+                ?: (albumsNode["releases"] as? JsonArray)
+                ?: (albumsNode["albums"] as? JsonArray)
             is JsonArray -> albumsNode
             else -> null
         } ?: return emptyList()
 
         return items.filterIsInstance<JsonObject>().take(limit).mapNotNull { item ->
-            val albumId = item.longVal("id")?.toString() ?: item.str("id") ?: return@mapNotNull null
+            val albumId = item.str("releaseId")
+                ?: item.str("id")
+                ?: item.longVal("id")?.toString()
+                ?: return@mapNotNull null
             val albumTitle = item.str("title") ?: item.str("name") ?: return@mapNotNull null
-            val artist = (item["artist"] as? JsonObject)?.str("name")
-                ?: (item["artists"] as? JsonArray)
-                    ?.filterIsInstance<JsonObject>()
-                    ?.joinToString(", ") { it.str("name").orEmpty() }
-                    ?.trim(',', ' ')
-                    ?.takeIf { it.isNotBlank() }
-                ?: "TIDAL"
-            val cover = item.str("cover")
+            val artist = artistNameOf(item)
+            val cover = item.str("artwork") ?: item.str("cover") ?: item.str("image")
                 ?: (item["album"] as? JsonObject)?.str("cover")
             Album(
                 key = "monochrome|$albumId",
                 title = albumTitle,
                 artist = artist,
                 artworkUri = cover?.let(::coverUrl),
-                trackCount = item.longVal("numberOfTracks")?.toInt()
-                    ?: item.longVal("trackCount")?.toInt()
+                trackCount = item.longVal("trackCount")?.toInt()
+                    ?: item.longVal("numberOfTracks")?.toInt()
                     ?: 0,
                 year = item.str("releaseDate")?.take(4)?.toIntOrNull(),
                 sourceId = id,
@@ -525,9 +632,10 @@ class MonochromeTidalSource : MusicSource {
     private fun parseAlbumTracks(body: String, albumId: String): List<Track> {
         val root = Http.json.parseToJsonElement(body) as? JsonObject ?: return emptyList()
         val data = (root["data"] as? JsonObject) ?: root
-        val album = (data["album"] as? JsonObject)
+        val album = (data["release"] as? JsonObject)
+            ?: (data["album"] as? JsonObject)
             ?: (root["album"] as? JsonObject)
-            ?: (data["items"] as? JsonArray)?.firstOrNull { it is JsonObject } as? JsonObject
+            ?: data.takeIf { it["tracks"] is JsonArray && it["title"] != null }
         val tracksNode = data["tracks"] ?: data["items"] ?: root["tracks"]
         val items = when (tracksNode) {
             is JsonObject -> tracksNode["items"] as? JsonArray
@@ -536,7 +644,7 @@ class MonochromeTidalSource : MusicSource {
         } ?: return emptyList()
 
         val fallbackAlbum = album?.str("title")
-        val fallbackCover = album?.str("cover")?.let(::coverUrl)
+        val fallbackCover = (album?.str("artwork") ?: album?.str("cover"))?.let(::coverUrl)
         val albumYear = album?.str("releaseDate")?.take(4)
         return items.filterIsInstance<JsonObject>().mapNotNull { item ->
             parseTidalTrack(item, fallbackAlbum, fallbackCover, "monochrome|$albumId", albumYear)
@@ -555,8 +663,13 @@ class MonochromeTidalSource : MusicSource {
 
         return items.filterIsInstance<JsonObject>()
             .mapNotNull { item ->
-                val name = item.str("name") ?: item.str("title") ?: return@mapNotNull null
-                val picture = item.str("picture")
+                val name = item.str("displayName")
+                    ?: item.str("name")
+                    ?: item.str("title")
+                    ?: return@mapNotNull null
+                val picture = item.str("avatar")
+                    ?: item.str("picture")
+                    ?: (item["artist"] as? JsonObject)?.str("avatar")
                     ?: (item["artist"] as? JsonObject)?.str("picture")
                 Artist(
                     name = name,
@@ -579,24 +692,29 @@ class MonochromeTidalSource : MusicSource {
         fallbackAlbumKey: String? = null,
         fallbackYear: String? = null,
     ): Track? {
-        val trackId = item.longVal("id")?.toString()
+        if (item["playable"] == JsonPrimitive(false)) return null
+        val trackId = item.str("trackId")
             ?: item.str("id")
+            ?: item.longVal("id")?.toString()
             ?: return null
         val trackTitle = item.str("title")?.takeIf { it.isNotBlank() } ?: return null
-        val artistObj = item["artist"] as? JsonObject
-        val artistsArr = item["artists"] as? JsonArray
-        val artistName = artistObj?.str("name")
-            ?: artistsArr?.filterIsInstance<JsonObject>()?.firstOrNull()?.str("name")
-            ?: "Неизвестный"
+        val artistName = artistNameOf(item)
         val albumObj = item["album"] as? JsonObject
-        val albumTitle = albumObj?.str("title") ?: fallbackAlbum
-        val cover = albumObj?.str("cover") ?: item.str("cover")
+        val albumTitle = item.str("albumTitle") ?: albumObj?.str("title") ?: fallbackAlbum
+        val cover = item.str("artwork")
+            ?: item.str("cover")
+            ?: albumObj?.str("artwork")
+            ?: albumObj?.str("cover")
         val artworkUrl = cover?.let(::coverUrl) ?: fallbackArtwork
-        val durationMs = item.longVal("duration")?.times(1000L)
-        val albumId = albumObj?.longVal("id")?.toString() ?: albumObj?.str("id")
+        val rawDuration = item.longVal("duration") ?: item.longVal("durationMs")
+        val durationMs = rawDuration?.let { if (it > 10_000L) it else it * 1_000L }
+        val albumId = item.str("releaseId")
+            ?: albumObj?.str("releaseId")
+            ?: albumObj?.str("id")
+            ?: albumObj?.longVal("id")?.toString()
         val albumKey = albumId?.let { "monochrome|$it" } ?: fallbackAlbumKey
 
-        return Track(
+        val track = Track(
             id = "monochrome:$trackId",
             title = trackTitle,
             artist = artistName,
@@ -607,13 +725,35 @@ class MonochromeTidalSource : MusicSource {
             playbackUri = PREFIX + trackId,
             sourceId = id,
             sourceName = title,
-            trackNumber = item.longVal("trackNumber")?.toInt(),
-            year = albumObj?.str("releaseDate")?.take(4) ?: fallbackYear,
+            trackNumber = item.longVal("trackNumber")?.toInt()
+                ?: item.longVal("trackNo")?.toInt(),
+            year = item.str("releaseDate")?.take(4)
+                ?: albumObj?.str("releaseDate")?.take(4)
+                ?: fallbackYear,
         )
+        return track
     }
 
-    private fun coverUrl(uuid: String): String =
-        "https://resources.tidal.com/images/${uuid.replace('-', '/')}/640x640.jpg"
+    private fun artistNameOf(item: JsonObject): String {
+        val direct = item.str("artist")
+        if (!direct.isNullOrBlank()) return direct
+        val names = (item["artistNames"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+            ?.filter { it.isNotBlank() }
+            .orEmpty()
+        if (names.isNotEmpty()) return names.joinToString(", ")
+        val artistObj = item["artist"] as? JsonObject
+        artistObj?.str("name")?.takeIf { it.isNotBlank() }?.let { return it }
+        val artists = (item["artists"] as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty()
+        return artists.mapNotNull { it.str("name")?.takeIf(String::isNotBlank) }
+            .joinToString(", ")
+            .ifBlank { "Неизвестный" }
+    }
+
+    private fun coverUrl(value: String): String {
+        if (value.startsWith("http://") || value.startsWith("https://")) return value
+        return "https://resources.tidal.com/images/${value.replace('-', '/')}/640x640.jpg"
+    }
 
     private fun JsonObject.str(key: String): String? =
         (this[key] as? JsonPrimitive)?.contentOrNull
