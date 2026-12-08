@@ -164,27 +164,50 @@ class DownloadRepository(
         val entity = db.downloads().byId(trackId)
         workManager.cancelAllWorkByTag(tagFor(trackId))
         workManager.cancelUniqueWork(uniqueName(trackId))
-        entity?.localUri?.let { uri ->
+        deleteLocalFile(entity?.localUri)
+        db.downloads().delete(trackId)
+    }
+
+    /**
+     * Отменяет активную или ожидающую загрузку и сразу убирает её из очереди.
+     * Worker дополнительно проверяет отмену во время чтения и удаляет недописанный файл.
+     */
+    suspend fun cancel(trackId: String) {
+        val entity = db.downloads().byId(trackId)
+        workManager.cancelAllWorkByTag(tagFor(trackId))
+        workManager.cancelUniqueWork(uniqueName(trackId))
+
+        if (entity != null &&
+            (entity.status == DownloadEntity.STATUS_QUEUED ||
+                entity.status == DownloadEntity.STATUS_RUNNING)
+        ) {
+            deleteLocalFile(entity.localUri)
+            db.downloads().delete(trackId)
+        }
+    }
+
+    suspend fun cancelAll() {
+        val active = db.downloads().active()
+        workManager.cancelAllWorkByTag(TAG)
+        workManager.cancelUniqueWork(QUEUE_NAME)
+
+        active.forEach { entity ->
+            deleteLocalFile(entity.localUri)
+            db.downloads().delete(entity.trackId)
+        }
+    }
+
+    private fun deleteLocalFile(uri: String?) {
+        uri?.takeIf { it.isNotBlank() }?.let {
             runCatching {
-                val parsed = Uri.parse(uri)
+                val parsed = Uri.parse(it)
                 if (parsed.scheme == "file") {
-                    parsed.path?.let { File(it).delete() }
+                    parsed.path?.let { path -> File(path).delete() }
                 } else {
                     context.contentResolver.delete(parsed, null, null)
                 }
             }
         }
-        db.downloads().delete(trackId)
-    }
-
-    fun cancel(trackId: String) {
-        workManager.cancelAllWorkByTag(tagFor(trackId))
-        workManager.cancelUniqueWork(uniqueName(trackId))
-    }
-
-    fun cancelAll() {
-        workManager.cancelAllWorkByTag(TAG)
-        workManager.cancelUniqueWork(QUEUE_NAME)
     }
 
     private fun uniqueName(trackId: String) = "download:$trackId"

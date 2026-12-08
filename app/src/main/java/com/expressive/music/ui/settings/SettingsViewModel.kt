@@ -328,7 +328,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun cancelDownload(trackId: String) {
-        container.downloads.cancel(trackId)
+        viewModelScope.launch { container.downloads.cancel(trackId) }
     }
 
     fun removeDownload(trackId: String) {
@@ -336,7 +336,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun cancelAllDownloads() {
-        container.downloads.cancelAll()
+        viewModelScope.launch { container.downloads.cancelAll() }
     }
 
     // ---------------------------------------------------------------- Яндекс

@@ -133,7 +133,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { container.downloads.remove(trackId) }
     }
 
-    fun cancelDownload(trackId: String) = container.downloads.cancel(trackId)
+    fun cancelDownload(trackId: String) {
+        viewModelScope.launch { container.downloads.cancel(trackId) }
+    }
 
     fun playNext(track: Track) = container.player.playNext(track)
 

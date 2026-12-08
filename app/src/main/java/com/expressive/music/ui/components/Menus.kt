@@ -1,5 +1,6 @@
 package com.expressive.music.ui.components
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,8 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlaylistAdd
@@ -54,6 +57,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,6 +72,7 @@ import com.expressive.music.data.source.StreamQuality
 import com.expressive.music.ui.LocalAlbumNavigation
 import com.expressive.music.ui.LocalApp
 import com.expressive.music.ui.theme.ExpressiveCorners
+import com.expressive.music.util.TrackLinks
 import com.expressive.music.util.formatDuration
 import java.util.Locale
 import kotlinx.coroutines.flow.flowOf
@@ -93,6 +100,14 @@ fun TrackActionsMenu(
     }.collectAsStateWithLifecycle(initialValue = null)
     val downloadBusy = downloadRow?.status == DownloadEntity.STATUS_QUEUED ||
         downloadRow?.status == DownloadEntity.STATUS_RUNNING
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val links = remember(track) { TrackLinks.of(track) }
+
+    fun copyLink(label: String, url: String) {
+        clipboard.setText(AnnotatedString(url))
+        Toast.makeText(context, "$label скопирована", Toast.LENGTH_SHORT).show()
+    }
 
     Box {
         IconButton(onClick = { expanded = true }) {
@@ -126,6 +141,36 @@ fun TrackActionsMenu(
                     onClick = {
                         expanded = false
                         navigateToAlbum(albumKey)
+                    },
+                )
+            }
+            links.track?.let { url ->
+                DropdownMenuItem(
+                    text = { Text("Скопировать ссылку на трек") },
+                    leadingIcon = { Icon(Icons.Default.Link, contentDescription = null) },
+                    onClick = {
+                        expanded = false
+                        copyLink("Ссылка на трек", url)
+                    },
+                )
+            }
+            links.album?.let { url ->
+                DropdownMenuItem(
+                    text = { Text("Скопировать ссылку на альбом") },
+                    leadingIcon = { Icon(Icons.Default.Album, contentDescription = null) },
+                    onClick = {
+                        expanded = false
+                        copyLink("Ссылка на альбом", url)
+                    },
+                )
+            }
+            links.artist?.let { url ->
+                DropdownMenuItem(
+                    text = { Text("Скопировать ссылку на исполнителя") },
+                    leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
+                    onClick = {
+                        expanded = false
+                        copyLink("Ссылка на исполнителя", url)
                     },
                 )
             }

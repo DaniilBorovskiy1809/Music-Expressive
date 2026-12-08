@@ -15,8 +15,11 @@ import com.expressive.music.data.db.SavedTrackEntity
 import com.expressive.music.data.net.Http
 import com.expressive.music.data.source.NewPipeBridge
 import com.expressive.music.data.source.StreamQuality
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.Request
 import okhttp3.Response
 import java.io.File
@@ -33,6 +36,14 @@ class DownloadWorker(
     context: Context,
     params: WorkerParameters,
 ) : CoroutineWorker(context, params) {
+
+    @Volatile
+    private var activeCall: Call? = null
+
+    override fun onStopped() {
+        activeCall?.cancel()
+        super.onStopped()
+    }
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val app = applicationContext as? MusicApp ?: return@withContext Result.failure()
@@ -60,6 +71,7 @@ class DownloadWorker(
             .ifBlank { "Expressive" }
 
         downloads.updateStatus(trackId, DownloadEntity.STATUS_RUNNING, 0, null, System.currentTimeMillis())
+        var target: Uri? = null
 
         try {
             if (inputData.getBoolean(KEY_IS_LOCAL, false)) {
@@ -84,49 +96,46 @@ class DownloadWorker(
                 val mime = resp.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase()
                 val extension = extensionFor(resolvedUrl, mime)
 
-                val target = createTargetUri(title, artist, album, mime, extension, downloadFolder)
+                target = createTargetUri(title, artist, album, mime, extension, downloadFolder)
                     ?: throw IOException("Не удалось создать файл для сохранения")
+                val outputTarget = target ?: throw IOException("Не удалось создать файл для сохранения")
 
                 var written = 0L
                 var lastReportedProgress = -1
                 var lastReportTime = 0L
 
-                try {
-                    val source = body.source()
-                    val sink = openOutput(target) ?: throw IOException("Нет доступа на запись файла")
-                    sink.use { output ->
-                        val buffer = okio.Buffer()
-                        while (true) {
-                            val read = source.read(buffer, 64 * 1024)
-                            if (read == -1L) break
-                            output.write(buffer.readByteArray())
-                            written += read
-                            if (total > 0) {
-                                val progress = ((written * 100) / total).toInt().coerceIn(0, 100)
-                                val now = System.currentTimeMillis()
-                                if (progress != lastReportedProgress && (progress - lastReportedProgress >= 3 || now - lastReportTime >= 400L || progress == 100)) {
-                                    lastReportedProgress = progress
-                                    lastReportTime = now
-                                    downloads.updateProgress(trackId, progress, now)
-                                    setProgress(workDataOf(KEY_PROGRESS to progress, KEY_TOTAL to total))
-                                }
+                val source = body.source()
+                val sink = openOutput(outputTarget) ?: throw IOException("Нет доступа на запись файла")
+                sink.use { output ->
+                    val buffer = okio.Buffer()
+                    while (true) {
+                        if (isStopped || !isActive) {
+                            throw CancellationException("Загрузка отменена")
+                        }
+                        val read = source.read(buffer, 64 * 1024)
+                        if (read == -1L) break
+                        output.write(buffer.readByteArray())
+                        written += read
+                        if (total > 0) {
+                            val progress = ((written * 100) / total).toInt().coerceIn(0, 100)
+                            val now = System.currentTimeMillis()
+                            if (progress != lastReportedProgress && (progress - lastReportedProgress >= 3 || now - lastReportTime >= 400L || progress == 100)) {
+                                lastReportedProgress = progress
+                                lastReportTime = now
+                                downloads.updateProgress(trackId, progress, now)
+                                setProgress(workDataOf(KEY_PROGRESS to progress, KEY_TOTAL to total))
                             }
                         }
                     }
-
-                    if (written <= 0L) {
-                        cleanupFailedTarget(target)
-                        throw IOException("Получен пустой аудиофайл")
-                    }
-                    markReady(target)
-                } catch (e: Exception) {
-                    cleanupFailedTarget(target)
-                    throw e
                 }
+
+                if (written <= 0L) throw IOException("Получен пустой аудиофайл")
+                if (isStopped || !isActive) throw CancellationException("Загрузка отменена")
+                markReady(outputTarget)
 
                 val now = System.currentTimeMillis()
                 downloads.updateProgress(trackId, 100, now)
-                downloads.updateResult(trackId, DownloadEntity.STATUS_DONE, target.toString(), now)
+                downloads.updateResult(trackId, DownloadEntity.STATUS_DONE, outputTarget.toString(), now)
 
                 // Оставляем в saved_tracks сетевую ссылку: LibraryRepository
                 // подставит локальный файл, только если он реально существует.
@@ -154,6 +163,7 @@ class DownloadWorker(
                         addedAt = now,
                     )
                 )
+                target = null
 
                 artwork?.let { artUrl ->
                     // Обложка альбома общая: один файл на albumKey, а не копия на каждый трек.
@@ -165,7 +175,30 @@ class DownloadWorker(
                 }
             }
             Result.success()
+        } catch (e: CancellationException) {
+            target?.let(::cleanupFailedTarget)
+            if (isStopped || !isActive) {
+                downloads.updateStatus(
+                    trackId,
+                    DownloadEntity.STATUS_FAILED,
+                    0,
+                    "Загрузка прервана",
+                    System.currentTimeMillis(),
+                )
+            }
+            throw e
         } catch (e: Exception) {
+            target?.let(::cleanupFailedTarget)
+            if (isStopped || !isActive) {
+                downloads.updateStatus(
+                    trackId,
+                    DownloadEntity.STATUS_FAILED,
+                    0,
+                    "Загрузка прервана",
+                    System.currentTimeMillis(),
+                )
+                return@withContext Result.failure()
+            }
             downloads.updateStatus(
                 trackId,
                 DownloadEntity.STATUS_FAILED,
@@ -174,6 +207,8 @@ class DownloadWorker(
                 System.currentTimeMillis(),
             )
             if (runAttemptCount < 2) Result.retry() else Result.failure()
+        } finally {
+            activeCall = null
         }
     }
 
@@ -198,7 +233,9 @@ class DownloadWorker(
             builder.header("Referer", "https://www.youtube.com/")
             builder.header("Origin", "https://www.youtube.com")
         }
-        return Http.downloadClient.newCall(builder.build()).execute()
+        val call = Http.downloadClient.newCall(builder.build())
+        activeCall = call
+        return call.execute()
     }
 
     // ----------------------------------------------------------- File / MediaStore

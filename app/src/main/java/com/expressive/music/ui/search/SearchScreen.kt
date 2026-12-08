@@ -471,10 +471,12 @@ fun SearchScreen(
             downloads = downloadRows,
             onDismiss = { showDownloadQueue = false },
             onRetry = { trackId -> scope.launch { container?.downloads?.retry(trackId) } },
-            onCancel = { trackId -> container?.downloads?.cancel(trackId) },
+            onCancel = { trackId ->
+                scope.launch { container?.downloads?.cancel(trackId) }
+            },
             onRemove = { trackId -> scope.launch { container?.downloads?.remove(trackId) } },
             onRetryAll = { scope.launch { container?.downloads?.retryAllFailed() } },
-            onCancelAll = { container?.downloads?.cancelAll() },
+            onCancelAll = { scope.launch { container?.downloads?.cancelAll() } },
         )
     }
 
