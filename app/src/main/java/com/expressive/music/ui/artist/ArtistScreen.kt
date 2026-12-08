@@ -58,6 +58,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.expressive.music.data.model.Album
 import com.expressive.music.data.model.Track
+import com.expressive.music.ui.LocalApp
 import com.expressive.music.ui.components.DownloadIconButton
 import com.expressive.music.ui.components.Artwork
 import com.expressive.music.ui.components.EmptyState
@@ -68,6 +69,7 @@ import com.expressive.music.ui.components.TrackRow
 import com.expressive.music.ui.theme.ExpressiveCorners
 import com.expressive.music.ui.theme.ExpressiveMotion
 import com.expressive.music.ui.theme.rememberArtworkGradient
+import kotlinx.coroutines.flow.flowOf
 
 @Composable
 fun ArtistScreen(
@@ -81,6 +83,9 @@ fun ArtistScreen(
 
     val state by viewModel.state.collectAsStateWithLifecycle()
     val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle(initialValue = emptySet())
+    val container = LocalApp.current
+    val playerState by (container?.player?.state ?: flowOf(com.expressive.music.playback.PlayerUiState()))
+        .collectAsStateWithLifecycle(initialValue = com.expressive.music.playback.PlayerUiState())
     var pickedTrack by remember { mutableStateOf<Track?>(null) }
 
     val artworkGradient = rememberArtworkGradient(state.artworkUri)
@@ -152,6 +157,8 @@ fun ArtistScreen(
                     TrackRow(
                         track = track,
                         onClick = { viewModel.playAll(state.libraryTracks, index) },
+                        isCurrent = playerState.current?.id == track.id,
+                        isPlaying = playerState.current?.id == track.id && playerState.isPlaying,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
                         subtitle = track.album ?: track.sourceName,
                         trailing = {
@@ -204,6 +211,8 @@ fun ArtistScreen(
                         TrackRow(
                             track = track,
                             onClick = { viewModel.playAll(state.onlineTracks, index) },
+                            isCurrent = playerState.current?.id == track.id,
+                            isPlaying = playerState.current?.id == track.id && playerState.isPlaying,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
                             subtitle = if (track.album != null) "${track.displayAlbum} · ${track.sourceName}"
                             else track.sourceName,

@@ -49,9 +49,17 @@ interface MusicSource {
  * Агрегатор: опрашивает все источники параллельно и собирает результаты в один список.
  * Ошибка одного источника не ломает поиск по остальным.
  */
-class SourceRegistry(private val sources: List<MusicSource>) {
+class SourceRegistry(
+    private val sources: List<MusicSource>,
+    private val disabledSourceIds: () -> Set<String> = { emptySet() },
+) {
 
     val all: List<MusicSource> get() = sources
+
+    fun isEnabled(source: MusicSource): Boolean =
+        source.isAvailable && source.id !in disabledSourceIds()
+
+    val enabled: List<MusicSource> get() = sources.filter(::isEnabled)
 
     /** Альбомы, уже найденные в поиске — чтобы экран альбома не терял обложку и год. */
     private val albumCache = ConcurrentHashMap<String, Album>()
@@ -66,7 +74,7 @@ class SourceRegistry(private val sources: List<MusicSource>) {
         limit: Int = 12,
         timeoutMs: Long = 20_000,
     ): List<Album> {
-        val targets = sources.filter { it.isAvailable && (sourceId == null || sourceId == it.id) }
+        val targets = sources.filter { isEnabled(it) && (sourceId == null || sourceId == it.id) }
         if (query.isBlank() || targets.isEmpty()) return emptyList()
 
         val found = coroutineScope {
@@ -122,7 +130,7 @@ class SourceRegistry(private val sources: List<MusicSource>) {
         limit: Int = 10,
         timeoutMs: Long = 15_000,
     ): List<Artist> {
-        val targets = sources.filter { it.isAvailable && (sourceId == null || sourceId == it.id) }
+        val targets = sources.filter { isEnabled(it) && (sourceId == null || sourceId == it.id) }
         if (query.isBlank() || targets.isEmpty()) return emptyList()
 
         val found = coroutineScope {
@@ -208,7 +216,7 @@ class SourceRegistry(private val sources: List<MusicSource>) {
     suspend fun albumTracks(albumKey: String, timeoutMs: Long = 30_000): List<Track> {
         if (albumKey.isBlank()) return emptyList()
         val sourceId = albumKey.substringBefore('|')
-        val source = byId(sourceId) ?: return emptyList()
+        val source = byId(sourceId)?.takeIf(::isEnabled) ?: return emptyList()
         return withTimeoutOrNull(timeoutMs) {
             runCatching { source.albumTracks(albumKey) }.getOrDefault(emptyList())
         }.orEmpty()
@@ -235,7 +243,7 @@ class SourceRegistry(private val sources: List<MusicSource>) {
         limit: Int = 25,
         timeoutMs: Long = 20_000,
     ): List<SearchGroup> {
-        val targets = sources.filter { it.isAvailable && (sourceId == null || sourceId == it.id) }
+        val targets = sources.filter { isEnabled(it) && (sourceId == null || sourceId == it.id) }
         if (query.isBlank() || targets.isEmpty()) return emptyList()
 
         return coroutineScope {
@@ -307,7 +315,7 @@ class SourceRegistry(private val sources: List<MusicSource>) {
 
     /** Разбор ссылки всеми источниками, которые умеют это делать. */
     suspend fun resolveUrl(url: String, timeoutMs: Long = 30_000): List<SearchGroup> = coroutineScope {
-        sources.filter { it.isAvailable }
+        sources.filter(::isEnabled)
             .map { source ->
                 async {
                     try {

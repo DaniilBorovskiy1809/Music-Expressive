@@ -10,7 +10,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.expressive.music.data.repo.AccentPalette
+import com.expressive.music.data.repo.ThemeMode
 import com.expressive.music.ui.LocalApp
 import com.expressive.music.ui.navigation.AppRoot
 import com.expressive.music.ui.theme.MusicTheme
@@ -32,7 +36,17 @@ class MainActivity : ComponentActivity() {
         permissionLauncher = launcher
 
         setContent {
-            MusicTheme {
+            val themeMode by container.preferences.themeMode
+                .collectAsStateWithLifecycle(initialValue = ThemeMode.DARK)
+            val accentPalette by container.preferences.accentPalette
+                .collectAsStateWithLifecycle(initialValue = AccentPalette.MINT)
+            val pureBlack by container.preferences.pureBlack
+                .collectAsStateWithLifecycle(initialValue = false)
+            MusicTheme(
+                themeMode = themeMode,
+                accentPalette = accentPalette,
+                pureBlack = pureBlack,
+            ) {
                 CompositionLocalProvider(LocalApp provides container) {
                     AppRoot(
                         onRequestPermissions = { launcher.launch(requiredPermissions()) },

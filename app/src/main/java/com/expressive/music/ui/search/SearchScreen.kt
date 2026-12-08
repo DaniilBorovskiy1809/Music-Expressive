@@ -3,6 +3,7 @@ package com.expressive.music.ui.search
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -46,6 +47,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,6 +64,7 @@ import com.expressive.music.data.model.Album
 import com.expressive.music.data.model.Artist
 import com.expressive.music.data.model.Track
 import com.expressive.music.data.source.SearchDiagnostics
+import com.expressive.music.ui.LocalApp
 import com.expressive.music.ui.components.Artwork
 import com.expressive.music.ui.components.Chip
 import com.expressive.music.ui.components.ConnectedButtonGroup
@@ -72,8 +75,11 @@ import com.expressive.music.ui.components.PlaylistPickerDialog
 import com.expressive.music.ui.components.SectionHeader
 import com.expressive.music.ui.components.TrackActionsMenu
 import com.expressive.music.ui.components.TrackRow
+import com.expressive.music.ui.settings.DownloadQueueDialog
 import com.expressive.music.ui.theme.ExpressiveCorners
 import com.expressive.music.util.looksLikeUrl
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -89,8 +95,16 @@ fun SearchScreen(
     val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle(initialValue = emptyList())
     val diagnostics by viewModel.diagnostics.collectAsStateWithLifecycle()
+    val container = LocalApp.current
+    val scope = rememberCoroutineScope()
+    val playerState by (container?.player?.state ?: flowOf(com.expressive.music.playback.PlayerUiState()))
+        .collectAsStateWithLifecycle(initialValue = com.expressive.music.playback.PlayerUiState())
+    val downloadRows by remember(container) {
+        container?.downloads?.observe() ?: flowOf(emptyList())
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
     var pickedTrack by remember { mutableStateOf<Track?>(null) }
     var showDiagnostics by remember { mutableStateOf(false) }
+    var showDownloadQueue by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { viewModel.loadFavorites() }
 
@@ -116,6 +130,44 @@ fun SearchScreen(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
+            Box {
+                IconButton(onClick = { showDownloadQueue = true }) {
+                    Icon(
+                        imageVector = Icons.Default.Download,
+                        contentDescription = "Очередь загрузок",
+                        tint = if (downloadRows.any {
+                                it.status == com.expressive.music.data.db.DownloadEntity.STATUS_RUNNING ||
+                                    it.status == com.expressive.music.data.db.DownloadEntity.STATUS_QUEUED
+                            }
+                        ) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+                val active = downloadRows.count {
+                    it.status == com.expressive.music.data.db.DownloadEntity.STATUS_RUNNING ||
+                        it.status == com.expressive.music.data.db.DownloadEntity.STATUS_QUEUED
+                }
+                if (active > 0) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 4.dp, end = 2.dp)
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = active.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    }
+                }
+            }
             if (diagnostics.isNotEmpty()) {
                 IconButton(onClick = { showDiagnostics = true }) {
                     Icon(
@@ -369,6 +421,8 @@ fun SearchScreen(
                             TrackRow(
                                 track = track,
                                 onClick = { onPlayAll(group.tracks, trackIndex) },
+                                isCurrent = playerState.current?.id == track.id,
+                                isPlaying = playerState.current?.id == track.id && playerState.isPlaying,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
                                 subtitle = if (track.album != null) "${track.displayArtist} · ${track.displayAlbum}"
                                 else track.displayArtist,
@@ -405,6 +459,18 @@ fun SearchScreen(
                 }
             }
         }
+    }
+
+    if (showDownloadQueue) {
+        DownloadQueueDialog(
+            downloads = downloadRows,
+            onDismiss = { showDownloadQueue = false },
+            onRetry = { trackId -> scope.launch { container?.downloads?.retry(trackId) } },
+            onCancel = { trackId -> container?.downloads?.cancel(trackId) },
+            onRemove = { trackId -> scope.launch { container?.downloads?.remove(trackId) } },
+            onRetryAll = { scope.launch { container?.downloads?.retryAllFailed() } },
+            onCancelAll = { container?.downloads?.cancelAll() },
+        )
     }
 
     if (showDiagnostics) {

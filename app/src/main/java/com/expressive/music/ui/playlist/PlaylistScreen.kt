@@ -68,6 +68,9 @@ fun PlaylistScreen(
     val container = LocalApp.current
     val scope = rememberCoroutineScope()
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val playerState by (container?.player?.state ?: kotlinx.coroutines.flow.flowOf(
+        com.expressive.music.playback.PlayerUiState(),
+    )).collectAsStateWithLifecycle(initialValue = com.expressive.music.playback.PlayerUiState())
     var showDelete by remember { mutableStateOf(false) }
     var showRename by remember { mutableStateOf(false) }
 
@@ -196,6 +199,8 @@ fun PlaylistScreen(
                     TrackRow(
                         track = track,
                         onClick = { viewModel.play(index) },
+                        isCurrent = playerState.current?.id == track.id,
+                        isPlaying = playerState.current?.id == track.id && playerState.isPlaying,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
                         trailing = {
                             TrackActionsMenu(

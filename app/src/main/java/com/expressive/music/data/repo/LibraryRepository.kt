@@ -115,6 +115,22 @@ class LibraryRepository(
         else -> null
     }
 
+    /**
+     * Аварийное восстановление воспроизведения: если локальный файл не открылся
+     * плеером, возвращаем сетевой поток из сохранённой карточки источника.
+     */
+    suspend fun recoverForPlayback(track: Track): Track? {
+        val saved = db.savedTracks().byId(track.id)?.toDomain()
+        val base = saved ?: track
+        val fallback = fallbackPlaybackUri(base)
+            ?: base.playbackUri.takeIf {
+                !it.startsWith("file:") && !it.startsWith("content:")
+            }
+            ?: return null
+        if (fallback == track.playbackUri && !track.isLocal) return null
+        return base.copy(playbackUri = fallback, isLocal = false)
+    }
+
     suspend fun recent(limit: Int = 20): List<Track> = enrich(local.recent(limit))
 
     suspend fun albums(): List<Album> = local.albumsOf(allTracks())

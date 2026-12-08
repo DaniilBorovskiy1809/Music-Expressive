@@ -65,6 +65,7 @@ import com.expressive.music.ui.theme.ExpressiveMotion
 import com.expressive.music.util.decodeArg
 import com.expressive.music.util.encodeArg
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 object Routes {
@@ -100,6 +101,16 @@ fun AppRoot(
 
     LaunchedEffect(Unit) {
         container?.player?.connect()
+    }
+
+    LaunchedEffect(Unit) {
+        val current = container ?: return@LaunchedEffect
+        runCatching { current.preferences.disabledSources.first() }
+        runCatching {
+            if (current.preferences.autoBackup.first()) {
+                current.backups.autoBackupIfDue()
+            }
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -418,11 +429,16 @@ private fun BottomBar(navController: NavHostController, currentRoute: String?) {
                     }
                 },
                 icon = { Icon(item.icon, contentDescription = item.label) },
-                label = {
-                    Text(
-                        text = item.label,
-                        style = MaterialTheme.typography.labelMedium,
-                    )
+                label = if (selected) {
+                    {
+                        Text(
+                            text = item.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                        )
+                    }
+                } else {
+                    null
                 },
                 colors = NavigationBarItemDefaults.colors(
                     selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,

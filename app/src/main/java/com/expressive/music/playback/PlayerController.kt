@@ -7,6 +7,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.expressive.music.data.model.Track
+import com.expressive.music.data.repo.PreferencesRepository
 import com.expressive.music.data.source.NewPipeBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +39,8 @@ data class PlayerUiState(
     val queueIndex: Int = -1,
     val playbackSpeed: Float = 1f,
     val sleepTimerRemainingMs: Long? = null,
+    val sleepTimerEndOfTrack: Boolean = false,
+    val sleepTimerExpired: Boolean = false,
     val error: String? = null,
 ) {
     val hasTrack: Boolean get() = current != null
@@ -49,7 +52,11 @@ data class PlayerUiState(
  * Тонкая обёртка над MediaController: единое состояние плеера для UI,
  * очередь, режимы повтора/перемешивания.
  */
-class PlayerController(context: Context) {
+class PlayerController(
+    context: Context,
+    private val preferences: PreferencesRepository? = null,
+    private val playbackFallback: (suspend (Track) -> Track?)? = null,
+) {
 
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -60,6 +67,11 @@ class PlayerController(context: Context) {
     private var positionJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var sleepTimerEndMs: Long? = null
+    private var sleepEndOfTrack = false
+    private var lastSleepMinutes: Int? = null
+    private var lastSleepWasEndOfTrack = false
+    private var sleepVolume = 1f
+    private var recoveringLocal = false
     var onTrackChanged: ((Track) -> Unit)? = null
 
     private val listener = object : Player.Listener {
@@ -67,8 +79,43 @@ class PlayerController(context: Context) {
             sync()
         }
 
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (sleepEndOfTrack && reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
+                finishSleepTimer()
+            }
+        }
+
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
             _state.update { it.copy(error = error.errorCodeName) }
+            val current = _state.value.current
+            if (current != null && current.isLocal && !recoveringLocal) {
+                recoveringLocal = true
+                scope.launch {
+                    val fallback = runCatching { playbackFallback?.invoke(current) }.getOrNull()
+                    val recovered = if (fallback != null && NewPipeBridge.isLazyUri(fallback.playbackUri)) {
+                        runCatching { NewPipeBridge.resolveTrack(fallback) }.getOrNull()
+                    } else {
+                        fallback
+                    }
+                    val c = controller
+                    if (
+                        recovered != null &&
+                        recovered.playbackUri.isNotBlank() &&
+                        recovered.playbackUri != current.playbackUri &&
+                        !NewPipeBridge.isLazyUri(recovered.playbackUri) &&
+                        c != null &&
+                        c.currentMediaItemIndex >= 0
+                    ) {
+                        c.replaceMediaItem(
+                            c.currentMediaItemIndex,
+                            TrackCodec.toMediaItem(recovered),
+                        )
+                        c.prepare()
+                        c.play()
+                    }
+                    recoveringLocal = false
+                }
+            }
         }
     }
 
@@ -201,6 +248,24 @@ class PlayerController(context: Context) {
         sync()
     }
 
+    fun clearQueue() {
+        val c = controller ?: return
+        c.stop()
+        c.clearMediaItems()
+        sleepEndOfTrack = false
+        _state.update {
+            it.copy(
+                current = null,
+                queue = emptyList(),
+                queueIndex = -1,
+                positionMs = 0L,
+                durationMs = 0L,
+                sleepTimerEndOfTrack = false,
+            )
+        }
+        sync()
+    }
+
     fun addToQueue(track: Track) {
         val c = controller ?: return
         if (c.mediaItemCount == 0) {
@@ -291,27 +356,104 @@ class PlayerController(context: Context) {
     /** Устанавливает таймер сна на [minutes] минут (null или 0 — выключить). */
     fun setSleepTimer(minutes: Int?) {
         sleepTimerJob?.cancel()
+        restoreSleepVolume()
         if (minutes == null || minutes <= 0) {
             sleepTimerEndMs = null
-            _state.update { it.copy(sleepTimerRemainingMs = null) }
+            sleepEndOfTrack = false
+            lastSleepMinutes = null
+            lastSleepWasEndOfTrack = false
+            _state.update {
+                it.copy(
+                    sleepTimerRemainingMs = null,
+                    sleepTimerEndOfTrack = false,
+                    sleepTimerExpired = false,
+                )
+            }
             return
         }
+        val c = controller
+        sleepVolume = c?.volume ?: 1f
+        sleepEndOfTrack = false
+        lastSleepMinutes = minutes
+        lastSleepWasEndOfTrack = false
         val endMs = System.currentTimeMillis() + minutes * 60_000L
         sleepTimerEndMs = endMs
-        _state.update { it.copy(sleepTimerRemainingMs = minutes * 60_000L) }
+        _state.update {
+            it.copy(
+                sleepTimerRemainingMs = minutes * 60_000L,
+                sleepTimerEndOfTrack = false,
+                sleepTimerExpired = false,
+            )
+        }
         sleepTimerJob = scope.launch {
+            val fade = preferences?.sleepFadeOnce() ?: true
             while (isActive) {
                 val remaining = (endMs - System.currentTimeMillis()).coerceAtLeast(0L)
                 if (remaining == 0L) {
-                    controller?.pause()
-                    sleepTimerEndMs = null
-                    _state.update { it.copy(sleepTimerRemainingMs = null) }
+                    finishSleepTimer()
                     break
                 }
+                if (fade && remaining <= 15_000L && c != null) {
+                    val factor = (remaining / 15_000f).coerceIn(0f, 1f)
+                    c.volume = sleepVolume * factor
+                }
                 _state.update { it.copy(sleepTimerRemainingMs = remaining) }
-                delay(1000L)
+                delay(500L)
             }
         }
+    }
+
+    /** Режим «доиграть текущий трек и остановиться». */
+    fun setSleepTimerEndOfTrack() {
+        sleepTimerJob?.cancel()
+        restoreSleepVolume()
+        sleepTimerEndMs = null
+        sleepEndOfTrack = true
+        lastSleepMinutes = null
+        lastSleepWasEndOfTrack = true
+        _state.update {
+            it.copy(
+                sleepTimerRemainingMs = null,
+                sleepTimerEndOfTrack = true,
+                sleepTimerExpired = false,
+            )
+        }
+    }
+
+    /** Встряхивание после срабатывания: вернуть звук и перезапустить последний таймер. */
+    fun restartAfterSleepTimer() {
+        if (!_state.value.sleepTimerExpired) {
+            controller?.play()
+            return
+        }
+        restoreSleepVolume()
+        controller?.play()
+        when {
+            lastSleepWasEndOfTrack -> setSleepTimerEndOfTrack()
+            lastSleepMinutes != null -> setSleepTimer(lastSleepMinutes)
+            else -> _state.update { it.copy(sleepTimerExpired = false) }
+        }
+    }
+
+    private fun finishSleepTimer() {
+        val c = controller ?: return
+        c.pause()
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        sleepTimerEndMs = null
+        sleepEndOfTrack = false
+        restoreSleepVolume()
+        _state.update {
+            it.copy(
+                sleepTimerRemainingMs = null,
+                sleepTimerEndOfTrack = false,
+                sleepTimerExpired = true,
+            )
+        }
+    }
+
+    private fun restoreSleepVolume() {
+        controller?.volume = sleepVolume.coerceIn(0f, 1f)
     }
 
     fun cycleSleepTimer() {

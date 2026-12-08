@@ -55,6 +55,9 @@ class DownloadWorker(
         val sourceId = inputData.getString(KEY_SOURCE_ID) ?: "downloads"
         val sourceName = inputData.getString(KEY_SOURCE_NAME) ?: "Загрузки"
         val downloadQuality = StreamQuality.fromId(inputData.getString(KEY_QUALITY))
+        val downloadFolder = container.preferences.downloadFolderOnce()
+            .trim()
+            .ifBlank { "Expressive" }
 
         downloads.updateStatus(trackId, DownloadEntity.STATUS_RUNNING, 0, null, System.currentTimeMillis())
 
@@ -81,7 +84,7 @@ class DownloadWorker(
                 val mime = resp.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase()
                 val extension = extensionFor(resolvedUrl, mime)
 
-                val target = createTargetUri(title, artist, album, mime, extension)
+                val target = createTargetUri(title, artist, album, mime, extension, downloadFolder)
                     ?: throw IOException("Не удалось создать файл для сохранения")
 
                 var written = 0L
@@ -206,15 +209,16 @@ class DownloadWorker(
         album: String?,
         mime: String?,
         extension: String,
+        folder: String,
     ): Uri? {
         val mediaStoreUri = runCatching {
-            insertMediaStorePending(title, artist, album, mime, extension)
+            insertMediaStorePending(title, artist, album, mime, extension, folder)
         }.getOrNull()
         if (mediaStoreUri != null) return mediaStoreUri
 
-        // Резервное сохранение в приватную директорию Music/Expressive приложения (всегда работает без разрешений)
+        // Резервное сохранение в приватную директорию Music/<папка> приложения (всегда работает без разрешений)
         return runCatching {
-            createAppPrivateFileUri(title, extension)
+            createAppPrivateFileUri(title, extension, folder)
         }.getOrNull()
     }
 
@@ -224,6 +228,7 @@ class DownloadWorker(
         album: String?,
         mime: String?,
         extension: String,
+        folder: String,
     ): Uri? {
         val resolver = applicationContext.contentResolver
         val safeTitle = sanitizeName(title)
@@ -234,7 +239,7 @@ class DownloadWorker(
             val values = ContentValues().apply {
                 put(MediaStore.Audio.Media.DISPLAY_NAME, fileName)
                 put(MediaStore.Audio.Media.MIME_TYPE, mimeType)
-                put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/Expressive")
+                put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/$folder")
                 put(MediaStore.Audio.Media.IS_PENDING, 1)
                 put(MediaStore.Audio.Media.TITLE, safeTitle)
                 put(MediaStore.Audio.Media.ARTIST, artist.ifBlank { "Неизвестный исполнитель" })
@@ -244,7 +249,7 @@ class DownloadWorker(
         } else {
             val dir = File(
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
-                "Expressive",
+                folder,
             )
             if (!dir.exists() && !dir.mkdirs()) return null
             var file = File(dir, fileName)
@@ -261,10 +266,10 @@ class DownloadWorker(
         }
     }
 
-    private fun createAppPrivateFileUri(title: String, extension: String): Uri {
+    private fun createAppPrivateFileUri(title: String, extension: String, folder: String): Uri {
         val baseDir = applicationContext.getExternalFilesDir(Environment.DIRECTORY_MUSIC)
             ?: applicationContext.filesDir
-        val dir = File(baseDir, "Expressive")
+        val dir = File(baseDir, folder)
         if (!dir.exists()) dir.mkdirs()
         val safeTitle = sanitizeName(title)
         var file = File(dir, "$safeTitle.$extension")

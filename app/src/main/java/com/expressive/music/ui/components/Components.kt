@@ -15,8 +15,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -260,6 +263,7 @@ fun TrackRow(
                 color = titleColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.basicMarquee(),
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
@@ -361,11 +365,14 @@ fun EmptyState(
  * M3 Expressive morphing Play/Pause button:
  * Smoothly morphs between Circle (paused) and rounded squircle (playing) using FastSpatial spring.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ExpressivePlayButton(
     isPlaying: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
+    badge: String? = null,
     size: Dp = 68.dp,
     iconSize: Dp = 34.dp,
     containerColor: Color = MaterialTheme.colorScheme.primary,
@@ -387,7 +394,10 @@ fun ExpressivePlayButton(
             .size(size)
             .clip(RoundedCornerShape(cornerRadius))
             .background(bgColor)
-            .clickable(onClick = onClick),
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -396,6 +406,23 @@ fun ExpressivePlayButton(
             tint = contentColor,
             modifier = Modifier.size(iconSize),
         )
+        if (!badge.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 4.dp)
+                    .clip(CircleShape)
+                    .background(contentColor.copy(alpha = 0.16f))
+                    .padding(horizontal = 7.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    text = badge,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = contentColor,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }
 

@@ -64,6 +64,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     val playlists = container.library.playlists()
 
+    val sleepFade = container.preferences.sleepFade
+    val sleepShake = container.preferences.sleepShake
+    val wavySeekBar = container.preferences.wavySeekBar
+
     init {
         viewModelScope.launch {
             container.library.favoriteIds().collect { _favoriteIds.value = it }
@@ -231,6 +235,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val id = container.library.createPlaylist(name)
             container.library.addToPlaylist(id, track)
         }
+    }
+
+    fun saveQueueAsPlaylist(name: String) {
+        val queue = playerState.value.queue
+        if (queue.isEmpty()) return
+        viewModelScope.launch {
+            val id = container.library.createPlaylist(name)
+            container.library.addAllToPlaylist(id, queue)
+        }
+    }
+
+    fun removeDownloadedTrack(track: Track) {
+        viewModelScope.launch { container.downloads.remove(track.id) }
     }
 
     fun buildShareText(track: Track): String {

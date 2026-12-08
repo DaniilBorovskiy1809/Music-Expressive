@@ -1,5 +1,8 @@
 package com.expressive.music.ui.settings
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,20 +25,30 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOff
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.ThumbDownOffAlt
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Vibration
+import androidx.compose.material.icons.filled.Waves
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -58,12 +71,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.expressive.music.data.db.DownloadEntity
+import com.expressive.music.data.repo.AccentPalette
+import com.expressive.music.data.repo.ThemeMode
 import com.expressive.music.data.repo.TrackStat
 import com.expressive.music.data.source.StreamQuality
 import com.expressive.music.playback.EqPreset
@@ -92,6 +108,18 @@ fun SettingsScreen(
     var yandexTokenInput by remember { mutableStateOf("") }
     var showYandexDeviceDialog by remember { mutableStateOf(false) }
     var showDownloadQueue by remember { mutableStateOf(false) }
+    var showDownloadFolderDialog by remember { mutableStateOf(false) }
+    var downloadFolderInput by remember(state.downloadFolder) { mutableStateOf(state.downloadFolder) }
+    var settingsQuery by remember { mutableStateOf("") }
+    var showSettingsHints by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri -> if (uri != null) viewModel.exportBackup(uri) }
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> if (uri != null) viewModel.importBackup(uri) }
 
     androidx.compose.runtime.LaunchedEffect(state.yandexToken) {
         if (state.yandexToken.isNotBlank()) {
@@ -106,6 +134,9 @@ fun SettingsScreen(
             ConnectedGroupItem(SettingsTab.STATS.name, "Статистика", Icons.Default.BarChart),
         )
     }
+    val normalizedQuery = settingsQuery.trim().lowercase()
+    fun matchesSection(vararg keywords: String): Boolean =
+        normalizedQuery.isBlank() || keywords.any { it.lowercase().contains(normalizedQuery) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -162,6 +193,29 @@ fun SettingsScreen(
             )
         }
 
+        if (activeTab == SettingsTab.SETTINGS) {
+            item {
+                OutlinedTextField(
+                    value = settingsQuery,
+                    onValueChange = { settingsQuery = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(ExpressiveCorners.Large),
+                    placeholder = { Text("Найти настройку: тема, звук, загрузки…") },
+                    leadingIcon = {
+                        Icon(Icons.Default.Search, contentDescription = null)
+                    },
+                    trailingIcon = {
+                        if (settingsQuery.isNotBlank()) {
+                            IconButton(onClick = { settingsQuery = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "Очистить")
+                            }
+                        }
+                    },
+                )
+            }
+        }
+
         // Status banner if present
         state.statusMessage?.let { msg ->
             item {
@@ -192,7 +246,130 @@ fun SettingsScreen(
         }
 
         if (activeTab == SettingsTab.SETTINGS) {
+            if (matchesSection("внешний вид", "тема", "акцент", "черный", "чёрный", "волна", "оформление")) {
+                item {
+                    SectionTitle("Внешний вид и акцент")
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(ExpressiveCorners.ExtraLarge))
+                            .background(MaterialTheme.colorScheme.surfaceContainer)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            SettingIconBadge(icon = Icons.Default.DarkMode)
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column {
+                                Text(
+                                    text = "Тема",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = "Системная, светлая или тёмная",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ThemeMode.entries.forEach { mode ->
+                                Chip(
+                                    label = mode.label,
+                                    selected = state.themeMode == mode,
+                                    onClick = { viewModel.setThemeMode(mode) },
+                                )
+                            }
+                        }
+
+                        DividerThin()
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            SettingIconBadge(icon = Icons.Default.Palette)
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column {
+                                Text(
+                                    text = "Акцент",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = "Цвет кнопок, выделения и прогресса",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(AccentPalette.entries) { palette ->
+                                val preview = when (palette) {
+                                    AccentPalette.MINT -> Color(0xFF4BF2A1)
+                                    AccentPalette.LAVENDER -> Color(0xFFCCBFFF)
+                                    AccentPalette.BLUE -> Color(0xFF83B8FF)
+                                    AccentPalette.ORANGE -> Color(0xFFFFB86B)
+                                    AccentPalette.PINK -> Color(0xFFFF9CC8)
+                                    AccentPalette.SAND -> Color(0xFFE8D5A6)
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (state.accentPalette == palette) {
+                                                MaterialTheme.colorScheme.primaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceContainerHigh
+                                            },
+                                        )
+                                        .clickable { viewModel.setAccentPalette(palette) }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .clip(CircleShape)
+                                            .background(preview),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(palette.label, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
+
+                    DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
+                    ToggleSettingRow(
+                        icon = Icons.Default.DarkMode,
+                        title = "Абсолютно чёрный фон",
+                        subtitle = "Для OLED-экранов и максимальной экономии",
+                        checked = state.pureBlack,
+                        onCheckedChange = viewModel::setPureBlack,
+                    )
+                    DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
+                    ToggleSettingRow(
+                        icon = Icons.Default.Waves,
+                        title = "Волнистый ползунок",
+                        subtitle = "Живая волна на прогресс-баре плеера",
+                        checked = state.wavySeekBar,
+                        onCheckedChange = viewModel::setWavySeekBar,
+                    )
+                }
+            }
+
+            if (matchesSection("подсказка", "справка", "помощь", "настройки")) {
+                item {
+                    ActionSettingRow(
+                        icon = Icons.Default.Info,
+                        title = "Подсказки по настройкам",
+                        subtitle = "Что влияет на качество, источники и загрузки",
+                        onClick = { showSettingsHints = true },
+                    )
+                }
+            }
+
             // Section 1: Playback & Network
+            if (matchesSection("воспроизведение", "сеть", "офлайн", "локальные", "файлы")) {
             item {
                 SectionTitle("Воспроизведение и сеть")
                 Spacer(modifier = Modifier.height(8.dp))
@@ -219,8 +396,10 @@ fun SettingsScreen(
                     )
                 }
             }
+            }
 
             // Section 1.5: Streaming quality & Yandex Music
+            if (matchesSection("качество", "источники", "яндекс", "yandex", "стриминг", "поиск")) {
             item {
                 SectionTitle("Качество и источники")
                 Spacer(modifier = Modifier.height(8.dp))
@@ -365,10 +544,49 @@ fun SettingsScreen(
                             modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
                         )
                     }
+
+                    DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = "Источники в поиске",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "Отключённые источники не участвуют в общем поиске, но остаются в медиатеке.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        state.sourceSettings.forEach { source ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(ExpressiveCorners.Medium))
+                                    .clickable {
+                                        viewModel.setSourceEnabled(source.id, !source.enabled)
+                                    }
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = source.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Switch(
+                                    checked = source.enabled,
+                                    onCheckedChange = { viewModel.setSourceEnabled(source.id, it) },
+                                )
+                            }
+                        }
+                    }
                 }
+            }
             }
 
             // Section 1.6: Downloads
+            if (matchesSection("загрузки", "скачать", "качество", "папка", "очередь")) {
             item {
                 SectionTitle("Загрузки")
                 Spacer(modifier = Modifier.height(8.dp))
@@ -426,6 +644,16 @@ fun SettingsScreen(
                     )
                     DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
                     ActionSettingRow(
+                        icon = Icons.Default.Folder,
+                        title = "Папка загрузок",
+                        subtitle = "Music/${state.downloadFolder}",
+                        onClick = {
+                            downloadFolderInput = state.downloadFolder
+                            showDownloadFolderDialog = true
+                        },
+                    )
+                    DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
+                    ActionSettingRow(
                         icon = Icons.Default.QueueMusic,
                         title = "Очередь загрузок",
                         subtitle = when {
@@ -440,8 +668,39 @@ fun SettingsScreen(
                     )
                 }
             }
+            }
+
+            if (matchesSection("таймер", "сон", "затухание", "встрях")) {
+                item {
+                    SectionTitle("Таймер сна")
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(ExpressiveCorners.ExtraLarge))
+                            .background(MaterialTheme.colorScheme.surfaceContainer),
+                    ) {
+                        ToggleSettingRow(
+                            icon = Icons.Default.Bedtime,
+                            title = "Плавное затухание",
+                            subtitle = "Последние 15 секунд звук мягко уходит в тишину",
+                            checked = state.sleepFade,
+                            onCheckedChange = viewModel::setSleepFade,
+                        )
+                        DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
+                        ToggleSettingRow(
+                            icon = Icons.Default.Vibration,
+                            title = "Встряхнуть, чтобы вернуть музыку",
+                            subtitle = "После срабатывания таймера встряхните телефон",
+                            checked = state.sleepShake,
+                            onCheckedChange = viewModel::setSleepShake,
+                        )
+                    }
+                }
+            }
 
             // Section 1.6: Sound & Equalizer
+            if (matchesSection("звук", "эквалайзер", "бас", "пресет")) {
             item {
                 SectionTitle("Звук и эквалайзер")
                 Spacer(modifier = Modifier.height(8.dp))
@@ -500,8 +759,10 @@ fun SettingsScreen(
                     )
                 }
             }
+            }
 
             // Section 2: Storage & Data
+            if (matchesSection("память", "данные", "кэш", "дизлайк", "статистика", "сброс")) {
             item {
                 SectionTitle("Память и данные")
                 Spacer(modifier = Modifier.height(8.dp))
@@ -535,8 +796,57 @@ fun SettingsScreen(
                     )
                 }
             }
+            }
+
+            if (matchesSection("резервная", "копия", "backup", "восстановить", "экспорт", "импорт")) {
+                item {
+                    SectionTitle("Резервная копия")
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(ExpressiveCorners.ExtraLarge))
+                            .background(MaterialTheme.colorScheme.surfaceContainer),
+                    ) {
+                        ActionSettingRow(
+                            icon = Icons.Default.Backup,
+                            title = "Сохранить копию",
+                            subtitle = "Настройки, треки, избранное и плейлисты в ZIP",
+                            badgeText = state.lastBackupAt?.let(::formatBackupTime),
+                            onClick = {
+                                exportBackupLauncher.launch("Expressive-backup.zip")
+                            },
+                        )
+                        DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
+                        ActionSettingRow(
+                            icon = Icons.Default.Restore,
+                            title = "Восстановить из копии",
+                            subtitle = "Заменить текущие плейлисты и избранное данными из архива",
+                            onClick = {
+                                importBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+                            },
+                        )
+                        DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
+                        ToggleSettingRow(
+                            icon = Icons.Default.Backup,
+                            title = "Автоматическая копия",
+                            subtitle = "Раз в сутки при запуске, последние 3 файла",
+                            checked = state.autoBackup,
+                            onCheckedChange = viewModel::setAutoBackup,
+                        )
+                        if (state.backupInProgress) {
+                            WavyProgressIndicator(
+                                progress = 0.65f,
+                                isAnimating = true,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
+            }
 
             // Section 3: App & Updates
+            if (matchesSection("обновление", "приложение", "версия", "github")) {
             item {
                 SectionTitle("Обновление и приложение")
                 Spacer(modifier = Modifier.height(8.dp))
@@ -604,6 +914,7 @@ fun SettingsScreen(
                         )
                     }
                 }
+            }
             }
         } else {
             // TAB 2: Rich Listening Statistics Dashboard
@@ -788,10 +1099,80 @@ fun SettingsScreen(
             onCancelAll = viewModel::cancelAllDownloads,
         )
     }
+
+    if (showDownloadFolderDialog) {
+        AlertDialog(
+            onDismissRequest = { showDownloadFolderDialog = false },
+            shape = RoundedCornerShape(ExpressiveCorners.ExtraLarge),
+            title = { Text("Папка загрузок") },
+            text = {
+                Column {
+                    Text(
+                        text = "Файлы сохраняются в Music/<папка>. Спецсимволы в названии будут заменены.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = downloadFolderInput,
+                        onValueChange = { downloadFolderInput = it },
+                        singleLine = true,
+                        label = { Text("Название папки") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.setDownloadFolder(downloadFolderInput)
+                        showDownloadFolderDialog = false
+                    },
+                    enabled = downloadFolderInput.isNotBlank(),
+                ) {
+                    Text("Сохранить")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDownloadFolderDialog = false }) { Text("Отмена") }
+            },
+        )
+    }
+
+    if (showSettingsHints) {
+        AlertDialog(
+            onDismissRequest = { showSettingsHints = false },
+            shape = RoundedCornerShape(ExpressiveCorners.ExtraLarge),
+            title = { Text("Подсказки") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Поиск в настройках фильтрует разделы по словам: тема, качество, загрузки, таймер.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        "Качество стриминга влияет на онлайн-поток, а качество загрузок — на сохранённые файлы.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        "Отключённый источник пропадает из общего поиска, но скачанные треки и медиатека остаются.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        "Резервная копия — ZIP с backup.json: настройки, треки, избранное и плейлисты.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSettingsHints = false }) { Text("Понятно") }
+            },
+        )
+    }
 }
 
 @Composable
-private fun DownloadQueueDialog(
+fun DownloadQueueDialog(
     downloads: List<DownloadEntity>,
     onDismiss: () -> Unit,
     onRetry: (String) -> Unit,
@@ -912,10 +1293,12 @@ private fun DownloadQueueRow(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (row.status == DownloadEntity.STATUS_RUNNING && row.progress > 0) {
+            if (row.status == DownloadEntity.STATUS_RUNNING ||
+                row.status == DownloadEntity.STATUS_QUEUED
+            ) {
                 Spacer(modifier = Modifier.height(6.dp))
                 WavyProgressIndicator(
-                    progress = row.progress / 100f,
+                    progress = row.progress.coerceIn(0, 100) / 100f,
                     isAnimating = true,
                     activeColor = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -942,7 +1325,7 @@ private fun DownloadQueueRow(
                 Icon(
                     imageVector = Icons.Default.Delete,
                     contentDescription = "Удалить",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = MaterialTheme.colorScheme.error,
                 )
             }
         }
@@ -1303,6 +1686,11 @@ private fun ActionSettingRow(
             }
         }
     }
+}
+
+private fun formatBackupTime(timestamp: Long): String {
+    return java.text.SimpleDateFormat("dd.MM HH:mm", java.util.Locale.getDefault())
+        .format(java.util.Date(timestamp))
 }
 
 private fun formatListenTime(ms: Long): String {

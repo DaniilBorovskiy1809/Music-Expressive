@@ -367,6 +367,10 @@ private fun TracksTab(
 ) {
     var onlyFavorites by remember(initialFavorites) { mutableStateOf(initialFavorites) }
     val shown = if (onlyFavorites) tracks.filter { it.id in favoriteIds } else tracks
+    val container = LocalApp.current
+    val playerState by (container?.player?.state ?: kotlinx.coroutines.flow.flowOf(
+        com.expressive.music.playback.PlayerUiState(),
+    )).collectAsStateWithLifecycle(initialValue = com.expressive.music.playback.PlayerUiState())
 
     Column(modifier = Modifier.fillMaxSize()) {
         if (tracks.isNotEmpty() && favoriteIds.isNotEmpty()) {
@@ -401,6 +405,8 @@ private fun TracksTab(
                 TrackRow(
                     track = track,
                     onClick = { onPlay(originalIndex) },
+                    isCurrent = playerState.current?.id == track.id,
+                    isPlaying = playerState.current?.id == track.id && playerState.isPlaying,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
                     subtitle = if (track.album != null) "${track.displayArtist} · ${track.displayAlbum}"
                     else track.displayArtist,
@@ -606,7 +612,7 @@ private fun DownloadsTab(
                     TextButton(onClick = { pendingDelete = item.trackId }) {
                         Text(
                             text = "Удалить",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.labelMedium,
                         )
                     }

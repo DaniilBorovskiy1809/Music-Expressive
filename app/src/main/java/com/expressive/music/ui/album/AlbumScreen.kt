@@ -68,6 +68,8 @@ fun AlbumScreen(
     LaunchedEffect(albumKey) { viewModel.load(albumKey) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val container = LocalApp.current
+    val playerState by (container?.player?.state ?: flowOf(com.expressive.music.playback.PlayerUiState()))
+        .collectAsStateWithLifecycle(initialValue = com.expressive.music.playback.PlayerUiState())
     val scope = rememberCoroutineScope()
     val playlists by remember(container) {
         container?.library?.playlists() ?: flowOf(emptyList())
@@ -127,6 +129,8 @@ fun AlbumScreen(
                     track = track,
                     onClick = { viewModel.play(index) },
                     index = index,
+                    isCurrent = playerState.current?.id == track.id,
+                    isPlaying = playerState.current?.id == track.id && playerState.isPlaying,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
                     trailing = {
                         TrackActionsMenu(

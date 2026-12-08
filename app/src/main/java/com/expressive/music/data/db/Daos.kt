@@ -46,6 +46,12 @@ interface FavoriteDao {
 
     @Query("SELECT trackId FROM favorites")
     suspend fun ids(): List<String>
+
+    @Query("SELECT * FROM favorites")
+    suspend fun getAll(): List<FavoriteEntity>
+
+    @Query("DELETE FROM favorites")
+    suspend fun clear()
 }
 
 @Dao
@@ -70,6 +76,15 @@ interface PlaylistDao {
 
     @Query("SELECT MAX(position) FROM playlist_tracks WHERE playlistId = :playlistId")
     suspend fun lastPosition(playlistId: Long): Int?
+
+    @Query("SELECT * FROM playlist_tracks ORDER BY playlistId, position")
+    suspend fun allRefs(): List<PlaylistTrackCrossRef>
+
+    @Query("DELETE FROM playlist_tracks")
+    suspend fun clearRefs()
+
+    @Query("DELETE FROM playlists")
+    suspend fun clearAll()
 
     @Query("DELETE FROM playlist_tracks WHERE playlistId = :playlistId AND trackId = :trackId")
     suspend fun removeTrack(playlistId: Long, trackId: String)

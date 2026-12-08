@@ -1,6 +1,7 @@
 package com.expressive.music.di
 
 import android.content.Context
+import com.expressive.music.data.backup.BackupManager
 import com.expressive.music.data.db.MusicDatabase
 import com.expressive.music.data.lyrics.LyricsRepository
 import com.expressive.music.data.repo.CoverStore
@@ -56,7 +57,9 @@ class AppContainer(context: Context) {
         FeedSource(),
     )
 
-    val registry: SourceRegistry = SourceRegistry(sources)
+    val registry: SourceRegistry = SourceRegistry(sources) {
+        preferences.disabledSourcesCached
+    }
 
     val covers: CoverStore = CoverStore(appContext, database.covers())
 
@@ -68,7 +71,13 @@ class AppContainer(context: Context) {
 
     val history: SearchHistoryRepository = SearchHistoryRepository(database.history())
 
-    val player: PlayerController = PlayerController(appContext)
+    val backups: BackupManager = BackupManager(appContext, database, preferences)
+
+    val player: PlayerController = PlayerController(
+        context = appContext,
+        preferences = preferences,
+        playbackFallback = { track -> library.recoverForPlayback(track) },
+    )
 
     /** Внешний переход по ссылке (Intent VIEW) — открывается в поиске. */
     val pendingExternalUrl = MutableStateFlow<String?>(null)

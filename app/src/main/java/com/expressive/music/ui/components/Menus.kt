@@ -48,6 +48,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
@@ -68,6 +69,7 @@ import com.expressive.music.ui.theme.ExpressiveCorners
 import com.expressive.music.util.formatDuration
 import java.util.Locale
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 
 /** Контекстное меню строки трека: очередь, загрузка, избранное, плейлист. */
 @Composable
@@ -85,6 +87,7 @@ fun TrackActionsMenu(
     val navigateToAlbum = LocalAlbumNavigation.current
     val albumKey = track.albumKey
     val container = LocalApp.current
+    val scope = rememberCoroutineScope()
     val downloadRow by remember(container, track.id) {
         container?.downloads?.observeTrack(track.id) ?: flowOf(null)
     }.collectAsStateWithLifecycle(initialValue = null)
@@ -178,6 +181,22 @@ fun TrackActionsMenu(
                     onClick = { expanded = false; onToggleFavorite() },
                 )
             }
+            if (downloadRow?.status == DownloadEntity.STATUS_DONE) {
+                DropdownMenuItem(
+                    text = { Text("Удалить скачанное", color = MaterialTheme.colorScheme.error) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.Delete,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                    },
+                    onClick = {
+                        expanded = false
+                        scope.launch { container?.downloads?.remove(track.id) }
+                    },
+                )
+            }
             if (onDelete != null) {
                 DropdownMenuItem(
                     text = { Text("Удалить", color = MaterialTheme.colorScheme.error) },
@@ -247,23 +266,6 @@ fun DownloadIconButton(
 /** Подробная информация об источнике и фактическом качестве потока. */
 @Composable
 fun TrackInfoDialog(track: Track, onDismiss: () -> Unit) {
-    var probe by remember(track.playbackUri) { mutableStateOf<StreamProbe?>(null) }
-    var loading by remember(track.playbackUri) { mutableStateOf(true) }
-    var failed by remember(track.playbackUri) { mutableStateOf(false) }
-    val container = LocalApp.current
-    val downloadRow by remember(container, track.id) {
-        container?.downloads?.observeTrack(track.id) ?: flowOf(null)
-    }.collectAsStateWithLifecycle(initialValue = null)
-
-    LaunchedEffect(track.playbackUri) {
-        loading = true
-        failed = false
-        val result = runCatching { StreamInspector.inspect(track) }.getOrNull()
-        probe = result
-        failed = result == null
-        loading = false
-    }
-
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(ExpressiveCorners.ExtraLarge),
@@ -285,69 +287,95 @@ fun TrackInfoDialog(track: Track, onDismiss: () -> Unit) {
             }
         },
         text = {
-            Column {
-                InfoRow("Источник", track.sourceName)
-                InfoRow("ID источника", track.sourceId)
-                InfoRow("Альбом", track.displayAlbum)
-                InfoRow("Длительность", if (track.isLive) "Эфир" else formatDuration(track.durationMs))
-                if (!track.year.isNullOrBlank()) InfoRow("Год", track.year)
-
-                DividerThin(modifier = Modifier.padding(vertical = 10.dp))
-
-                if (loading) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = "Определяем качество потока…",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                } else {
-                    InfoRow("Провайдер потока", probe?.provider ?: track.sourceName)
-                    InfoRow("Качество", probe?.qualityLine() ?: if (failed) "недоступно" else "неизвестно")
-                    probe?.note?.let { InfoRow("Примечание", it) }
-                    if (track.isPreview) {
-                        Text(
-                            text = "Полная версия доступна только с подпиской SoundCloud Go+.",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(top = 6.dp),
-                        )
-                    }
-                }
-
-                DividerThin(modifier = Modifier.padding(vertical = 10.dp))
-                InfoRow("Загрузка", downloadStatusLine(downloadRow))
-                if (downloadRow?.status == DownloadEntity.STATUS_DONE) {
-                    InfoRow("Файл", downloadLocation(downloadRow))
-                }
-                if (downloadRow?.status == DownloadEntity.STATUS_RUNNING) {
-                    LinearProgressIndicator(
-                        progress = { (downloadRow?.progress ?: 0).coerceIn(0, 100) / 100f },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 6.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    )
-                }
-
-                InfoRow(
-                    label = "Поток",
-                    value = track.playbackUri.take(96) + if (track.playbackUri.length > 96) "…" else "",
-                    monospace = true,
-                )
-            }
+            TrackInfoContent(track = track)
         },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text("Закрыть") }
         },
     )
+}
+
+/** Содержимое информации о треке: используется в диалоге и на экране плеера. */
+@Composable
+fun TrackInfoContent(
+    track: Track,
+    modifier: Modifier = Modifier,
+) {
+    var probe by remember(track.playbackUri) { mutableStateOf<StreamProbe?>(null) }
+    var loading by remember(track.playbackUri) { mutableStateOf(true) }
+    var failed by remember(track.playbackUri) { mutableStateOf(false) }
+    val container = LocalApp.current
+    val downloadRow by remember(container, track.id) {
+        container?.downloads?.observeTrack(track.id) ?: flowOf(null)
+    }.collectAsStateWithLifecycle(initialValue = null)
+
+    LaunchedEffect(track.playbackUri) {
+        loading = true
+        failed = false
+        val result = runCatching { StreamInspector.inspect(track) }.getOrNull()
+        probe = result
+        failed = result == null
+        loading = false
+    }
+
+    Column(modifier = modifier) {
+        InfoRow("Источник", track.sourceName)
+        InfoRow("ID источника", track.sourceId)
+        InfoRow("Альбом", track.displayAlbum)
+        InfoRow("Длительность", if (track.isLive) "Эфир" else formatDuration(track.durationMs))
+        if (!track.year.isNullOrBlank()) InfoRow("Год", track.year)
+
+        DividerThin(modifier = Modifier.padding(vertical = 10.dp))
+
+        if (loading) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "Определяем качество потока…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            InfoRow("Провайдер потока", probe?.provider ?: track.sourceName)
+            InfoRow("Качество", probe?.qualityLine() ?: if (failed) "недоступно" else "неизвестно")
+            probe?.note?.let { InfoRow("Примечание", it) }
+            if (track.isPreview) {
+                Text(
+                    text = "Полная версия доступна только с подпиской SoundCloud Go+.",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+        }
+
+        DividerThin(modifier = Modifier.padding(vertical = 10.dp))
+        InfoRow("Загрузка", downloadStatusLine(downloadRow))
+        if (downloadRow?.status == DownloadEntity.STATUS_DONE) {
+            InfoRow("Файл", downloadLocation(downloadRow))
+        }
+        if (downloadRow?.status == DownloadEntity.STATUS_RUNNING) {
+            LinearProgressIndicator(
+                progress = { (downloadRow?.progress ?: 0).coerceIn(0, 100) / 100f },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            )
+        }
+
+        InfoRow(
+            label = "Поток",
+            value = track.playbackUri.take(96) + if (track.playbackUri.length > 96) "…" else "",
+            monospace = true,
+        )
+    }
 }
 
 @Composable

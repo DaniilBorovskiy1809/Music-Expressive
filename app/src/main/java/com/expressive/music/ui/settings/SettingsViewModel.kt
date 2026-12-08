@@ -5,8 +5,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.expressive.music.BuildConfig
 import com.expressive.music.MusicApp
+import android.net.Uri
 import com.expressive.music.data.db.DownloadEntity
+import com.expressive.music.data.repo.AccentPalette
 import com.expressive.music.data.repo.ListeningStats
+import com.expressive.music.data.repo.ThemeMode
 import com.expressive.music.data.source.StreamQuality
 import com.expressive.music.data.source.YandexDeviceCode
 import com.expressive.music.data.source.YandexMusicSource
@@ -26,7 +29,24 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+data class SourceSetting(
+    val id: String,
+    val title: String,
+    val enabled: Boolean,
+)
+
 data class SettingsUiState(
+    val themeMode: ThemeMode = ThemeMode.DARK,
+    val accentPalette: AccentPalette = AccentPalette.MINT,
+    val pureBlack: Boolean = false,
+    val wavySeekBar: Boolean = true,
+    val sourceSettings: List<SourceSetting> = emptyList(),
+    val downloadFolder: String = "Expressive",
+    val sleepFade: Boolean = true,
+    val sleepShake: Boolean = false,
+    val autoBackup: Boolean = false,
+    val lastBackupAt: Long? = null,
+    val backupInProgress: Boolean = false,
     val offlineMode: Boolean = false,
     val showLocalDeviceMusic: Boolean = false,
     val eqPreset: EqPreset = EqPreset.FLAT,
@@ -146,6 +166,64 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 refreshYandexStatus(normalized)
             }
         }
+        viewModelScope.launch {
+            container.preferences.themeMode.collect { mode ->
+                _state.value = _state.value.copy(themeMode = mode)
+            }
+        }
+        viewModelScope.launch {
+            container.preferences.accentPalette.collect { palette ->
+                _state.value = _state.value.copy(accentPalette = palette)
+            }
+        }
+        viewModelScope.launch {
+            container.preferences.pureBlack.collect { enabled ->
+                _state.value = _state.value.copy(pureBlack = enabled)
+            }
+        }
+        viewModelScope.launch {
+            container.preferences.wavySeekBar.collect { enabled ->
+                _state.value = _state.value.copy(wavySeekBar = enabled)
+            }
+        }
+        viewModelScope.launch {
+            container.preferences.disabledSources.collect { disabled ->
+                _state.value = _state.value.copy(
+                    sourceSettings = container.sources.map { source ->
+                        SourceSetting(
+                            id = source.id,
+                            title = source.title,
+                            enabled = source.id !in disabled,
+                        )
+                    },
+                )
+            }
+        }
+        viewModelScope.launch {
+            container.preferences.downloadFolder.collect { folder ->
+                _state.value = _state.value.copy(downloadFolder = folder)
+            }
+        }
+        viewModelScope.launch {
+            container.preferences.sleepFade.collect { enabled ->
+                _state.value = _state.value.copy(sleepFade = enabled)
+            }
+        }
+        viewModelScope.launch {
+            container.preferences.sleepShake.collect { enabled ->
+                _state.value = _state.value.copy(sleepShake = enabled)
+            }
+        }
+        viewModelScope.launch {
+            container.preferences.autoBackup.collect { enabled ->
+                _state.value = _state.value.copy(autoBackup = enabled)
+            }
+        }
+        viewModelScope.launch {
+            container.preferences.lastBackupAt.collect { at ->
+                _state.value = _state.value.copy(lastBackupAt = at)
+            }
+        }
         refreshCacheSize()
     }
 
@@ -163,6 +241,79 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setParallelDownloads(enabled: Boolean) {
         viewModelScope.launch { container.preferences.setParallelDownloads(enabled) }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        viewModelScope.launch { container.preferences.setThemeMode(mode) }
+    }
+
+    fun setAccentPalette(palette: AccentPalette) {
+        viewModelScope.launch { container.preferences.setAccentPalette(palette) }
+    }
+
+    fun setPureBlack(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setPureBlack(enabled) }
+    }
+
+    fun setWavySeekBar(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setWavySeekBar(enabled) }
+    }
+
+    fun setSourceEnabled(sourceId: String, enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setSourceEnabled(sourceId, enabled) }
+    }
+
+    fun setDownloadFolder(folder: String) {
+        viewModelScope.launch {
+            container.preferences.setDownloadFolder(folder)
+            _state.value = _state.value.copy(statusMessage = "Папка загрузок сохранена")
+        }
+    }
+
+    fun setSleepFade(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setSleepFade(enabled) }
+    }
+
+    fun setSleepShake(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setSleepShake(enabled) }
+    }
+
+    fun setAutoBackup(enabled: Boolean) {
+        viewModelScope.launch {
+            container.preferences.setAutoBackup(enabled)
+            if (enabled) {
+                runCatching { container.backups.autoBackupIfDue(force = true) }
+                _state.value = _state.value.copy(statusMessage = "Автоматическая копия создана")
+            }
+        }
+    }
+
+    fun exportBackup(uri: Uri) {
+        viewModelScope.launch {
+            _state.value = _state.value.copy(backupInProgress = true, statusMessage = null)
+            val result = runCatching { container.backups.exportTo(uri) }
+            _state.value = _state.value.copy(
+                backupInProgress = false,
+                statusMessage = result.fold(
+                    onSuccess = { "Копия сохранена: ${it.tracks} треков, ${it.playlists} плейлистов" },
+                    onFailure = { "Не удалось сохранить копию: ${it.message}" },
+                ),
+            )
+        }
+    }
+
+    fun importBackup(uri: Uri) {
+        viewModelScope.launch {
+            _state.value = _state.value.copy(backupInProgress = true, statusMessage = null)
+            val result = runCatching { container.backups.importFrom(uri) }
+            _state.value = _state.value.copy(
+                backupInProgress = false,
+                statusMessage = result.fold(
+                    onSuccess = { "Копия восстановлена: ${it.tracks} треков, ${it.playlists} плейлистов" },
+                    onFailure = { "Не удалось восстановить копию: ${it.message}" },
+                ),
+            )
+        }
     }
 
     fun retryDownload(trackId: String) {

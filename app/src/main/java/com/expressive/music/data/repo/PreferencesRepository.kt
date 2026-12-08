@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -43,6 +44,31 @@ data class ListeningStats(
     val topTracks: List<TrackStat> = emptyList(),
 )
 
+enum class ThemeMode(val id: String, val label: String) {
+    SYSTEM("system", "Системная"),
+    LIGHT("light", "Светлая"),
+    DARK("dark", "Тёмная");
+
+    companion object {
+        fun fromId(value: String?): ThemeMode =
+            entries.firstOrNull { it.id == value } ?: DARK
+    }
+}
+
+enum class AccentPalette(val id: String, val label: String) {
+    MINT("mint", "Мята"),
+    LAVENDER("lavender", "Лаванда"),
+    BLUE("blue", "Небо"),
+    ORANGE("orange", "Апельсин"),
+    PINK("pink", "Роза"),
+    SAND("sand", "Песок");
+
+    companion object {
+        fun fromId(value: String?): AccentPalette =
+            entries.firstOrNull { it.id == value } ?: MINT
+    }
+}
+
 /** Настройки приложения, офлайн-режим, видимость локальных файлов и статистика прослушиваний. */
 class PreferencesRepository(private val context: Context) {
 
@@ -61,11 +87,33 @@ class PreferencesRepository(private val context: Context) {
     private val keyAskDownloadQuality = booleanPreferencesKey("ask_download_quality")
     private val keyParallelDownloads = booleanPreferencesKey("parallel_downloads")
     private val keyYandexToken = stringPreferencesKey("yandex_token")
+    private val keyThemeMode = stringPreferencesKey("theme_mode")
+    private val keyAccentPalette = stringPreferencesKey("accent_palette")
+    private val keyPureBlack = booleanPreferencesKey("pure_black")
+    private val keyWavySeekBar = booleanPreferencesKey("wavy_seek_bar")
+    private val keyDisabledSources = stringSetPreferencesKey("disabled_sources")
+    private val keyDownloadFolder = stringPreferencesKey("download_folder")
+    private val keySleepFade = booleanPreferencesKey("sleep_fade")
+    private val keySleepShake = booleanPreferencesKey("sleep_shake")
+    private val keyAutoBackup = booleanPreferencesKey("auto_backup")
+    private val keyLastBackupAt = longPreferencesKey("last_backup_at")
 
     private val countMapSerializer = MapSerializer(String.serializer(), Int.serializer())
 
     @Volatile
     var showLocalDeviceMusicCached: Boolean = false
+        private set
+
+    @Volatile
+    var disabledSourcesCached: Set<String> = emptySet()
+        private set
+
+    @Volatile
+    var sleepFadeCached: Boolean = true
+        private set
+
+    @Volatile
+    var sleepShakeCached: Boolean = false
         private set
 
     val lastPlayed: Flow<Track?> = context.settingsStore.data
@@ -109,6 +157,51 @@ class PreferencesRepository(private val context: Context) {
             YandexSession.token = value
             value
         }
+
+    val themeMode: Flow<ThemeMode> = context.settingsStore.data
+        .map { prefs -> ThemeMode.fromId(prefs[keyThemeMode]) }
+
+    val accentPalette: Flow<AccentPalette> = context.settingsStore.data
+        .map { prefs -> AccentPalette.fromId(prefs[keyAccentPalette]) }
+
+    val pureBlack: Flow<Boolean> = context.settingsStore.data
+        .map { prefs -> prefs[keyPureBlack] ?: false }
+
+    val wavySeekBar: Flow<Boolean> = context.settingsStore.data
+        .map { prefs -> prefs[keyWavySeekBar] ?: true }
+
+    /** Отключённые пользователем источники поиска. */
+    val disabledSources: Flow<Set<String>> = context.settingsStore.data
+        .map { prefs ->
+            val value = prefs[keyDisabledSources] ?: emptySet()
+            disabledSourcesCached = value
+            value
+        }
+
+    val downloadFolder: Flow<String> = context.settingsStore.data
+        .map { prefs ->
+            prefs[keyDownloadFolder]?.takeIf { it.isNotBlank() } ?: "Expressive"
+        }
+
+    val sleepFade: Flow<Boolean> = context.settingsStore.data
+        .map { prefs ->
+            val value = prefs[keySleepFade] ?: true
+            sleepFadeCached = value
+            value
+        }
+
+    val sleepShake: Flow<Boolean> = context.settingsStore.data
+        .map { prefs ->
+            val value = prefs[keySleepShake] ?: false
+            sleepShakeCached = value
+            value
+        }
+
+    val autoBackup: Flow<Boolean> = context.settingsStore.data
+        .map { prefs -> prefs[keyAutoBackup] ?: false }
+
+    val lastBackupAt: Flow<Long?> = context.settingsStore.data
+        .map { prefs -> prefs[keyLastBackupAt] }
 
     val dislikedIds: Flow<Set<String>> = context.settingsStore.data
         .map { prefs -> prefs[keyDislikedIds] ?: emptySet() }
@@ -301,6 +394,83 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setThemeMode(mode: ThemeMode) {
+        runCatching {
+            context.settingsStore.edit { prefs -> prefs[keyThemeMode] = mode.id }
+        }
+    }
+
+    suspend fun setAccentPalette(palette: AccentPalette) {
+        runCatching {
+            context.settingsStore.edit { prefs -> prefs[keyAccentPalette] = palette.id }
+        }
+    }
+
+    suspend fun setPureBlack(enabled: Boolean) {
+        runCatching {
+            context.settingsStore.edit { prefs -> prefs[keyPureBlack] = enabled }
+        }
+    }
+
+    suspend fun setWavySeekBar(enabled: Boolean) {
+        runCatching {
+            context.settingsStore.edit { prefs -> prefs[keyWavySeekBar] = enabled }
+        }
+    }
+
+    suspend fun setSourceEnabled(sourceId: String, enabled: Boolean) {
+        runCatching {
+            context.settingsStore.edit { prefs ->
+                val current = (prefs[keyDisabledSources] ?: emptySet()).toMutableSet()
+                if (enabled) current.remove(sourceId) else current.add(sourceId)
+                prefs[keyDisabledSources] = current
+                disabledSourcesCached = current
+            }
+        }
+    }
+
+    suspend fun setDownloadFolder(folder: String) {
+        val normalized = folder.trim()
+            .replace(Regex("""[\\/:*?"<>|]+"""), " ")
+            .trim()
+            .ifBlank { "Expressive" }
+        runCatching {
+            context.settingsStore.edit { prefs -> prefs[keyDownloadFolder] = normalized }
+        }
+    }
+
+    suspend fun setSleepFade(enabled: Boolean) {
+        sleepFadeCached = enabled
+        runCatching {
+            context.settingsStore.edit { prefs -> prefs[keySleepFade] = enabled }
+        }
+    }
+
+    suspend fun setSleepShake(enabled: Boolean) {
+        sleepShakeCached = enabled
+        runCatching {
+            context.settingsStore.edit { prefs -> prefs[keySleepShake] = enabled }
+        }
+    }
+
+    suspend fun setAutoBackup(enabled: Boolean) {
+        runCatching {
+            context.settingsStore.edit { prefs -> prefs[keyAutoBackup] = enabled }
+        }
+    }
+
+    suspend fun setLastBackupAt(timestampMs: Long) {
+        runCatching {
+            context.settingsStore.edit { prefs -> prefs[keyLastBackupAt] = timestampMs }
+        }
+    }
+
+    suspend fun downloadFolderOnce(): String = downloadFolder.first()
+
+    suspend fun sleepFadeOnce(): Boolean = sleepFade.first()
+
+    suspend fun sleepShakeOnce(): Boolean = sleepShake.first()
+
     suspend fun resetStats() {
         runCatching {
             context.settingsStore.edit { prefs ->
@@ -311,4 +481,51 @@ class PreferencesRepository(private val context: Context) {
             }
         }
     }
+
+    /** Снимок DataStore для резервной копии: значение кодируется с типом. */
+    suspend fun exportSettingsSnapshot(): Map<String, String> = context.settingsStore.data
+        .first()
+        .asMap()
+        .mapNotNull { (key, value) ->
+            val encoded = when (value) {
+                is Boolean -> "b:$value"
+                is Int -> "i:$value"
+                is Long -> "l:$value"
+                is Float -> "f:$value"
+                is String -> "s:$value"
+                is Set<*> -> "ss:" + value.filterIsInstance<String>().joinToString("\u001F")
+                else -> null
+            }
+            encoded?.let { key.name to it }
+        }
+        .toMap()
+
+    suspend fun importSettingsSnapshot(values: Map<String, String>) {
+        if (values.isEmpty()) return
+        runCatching {
+            context.settingsStore.edit { prefs ->
+                values.forEach { (name, encoded) ->
+                    when {
+                        encoded.startsWith("b:") ->
+                            prefs[booleanPreferencesKey(name)] = encoded.removePrefix("b:").toBooleanStrictOrNull() ?: return@forEach
+                        encoded.startsWith("i:") ->
+                            prefs[intPreferencesKey(name)] = encoded.removePrefix("i:").toIntOrNull() ?: return@forEach
+                        encoded.startsWith("l:") ->
+                            prefs[longPreferencesKey(name)] = encoded.removePrefix("l:").toLongOrNull() ?: return@forEach
+                        encoded.startsWith("f:") ->
+                            prefs[floatPreferencesKey(name)] = encoded.removePrefix("f:").toFloatOrNull() ?: return@forEach
+                        encoded.startsWith("ss:") -> {
+                            val raw = encoded.removePrefix("ss:")
+                            prefs[stringSetPreferencesKey(name)] =
+                                if (raw.isBlank()) emptySet() else raw.split("\u001F").toSet()
+                        }
+                        encoded.startsWith("s:") ->
+                            prefs[stringPreferencesKey(name)] = encoded.removePrefix("s:")
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun lastBackupAtOnce(): Long? = lastBackupAt.first()
 }

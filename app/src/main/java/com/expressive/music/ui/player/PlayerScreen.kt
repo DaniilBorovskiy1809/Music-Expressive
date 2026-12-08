@@ -21,6 +21,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,6 +50,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GraphicEq
@@ -63,6 +66,8 @@ import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
@@ -73,7 +78,9 @@ import androidx.compose.material.icons.filled.ThumbDownOffAlt
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -81,7 +88,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -104,6 +113,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -122,9 +132,11 @@ import coil.compose.AsyncImage
 import com.expressive.music.data.model.Track
 import com.expressive.music.data.net.Http
 import com.expressive.music.ui.components.Chip
+import com.expressive.music.ui.components.ConfirmDialog
 import com.expressive.music.ui.components.EmptyState
 import com.expressive.music.ui.components.ExpressivePlayButton
 import com.expressive.music.ui.components.PlaylistPickerDialog
+import com.expressive.music.ui.components.TrackInfoContent
 import com.expressive.music.ui.components.TrackRow
 import com.expressive.music.ui.components.WavyAudioSlider
 import com.expressive.music.ui.components.WavyProgressIndicator
@@ -140,6 +152,7 @@ private enum class PlayerTab(val label: String, val icon: ImageVector) {
     LYRICS("Текст", Icons.Default.Textsms),
     CLIP("Клип", Icons.Default.OndemandVideo),
     QUEUE("Очередь", Icons.Default.QueueMusic),
+    INFO("Инфо", Icons.Default.Info),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -159,14 +172,25 @@ fun PlayerScreen(
     val downloadRows by viewModel.downloadRows.collectAsStateWithLifecycle()
     val radioLoading by viewModel.radioLoading.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle(initialValue = emptyList())
+    val sleepFade by viewModel.sleepFade.collectAsStateWithLifecycle(initialValue = true)
+    val sleepShake by viewModel.sleepShake.collectAsStateWithLifecycle(initialValue = false)
+    val wavySeekBar by viewModel.wavySeekBar.collectAsStateWithLifecycle(initialValue = true)
     val context = LocalContext.current
+    val compact = LocalConfiguration.current.screenHeightDp < 700
     val track = state.current
 
     var tab by remember { mutableStateOf(PlayerTab.ARTWORK) }
     var fullScreenLyrics by remember { mutableStateOf(false) }
     var showPlaylistPicker by remember { mutableStateOf(false) }
     var showSleepTimer by remember { mutableStateOf(false) }
+    var showQueueSave by remember { mutableStateOf(false) }
+    var queueSaveName by remember { mutableStateOf("Моя очередь") }
     var seekFraction by remember { mutableStateOf<Float?>(null) }
+    var queueSwipe by remember(track?.id) { mutableFloatStateOf(0f) }
+
+    ShakeToResumeEffect(
+        enabled = state.sleepTimerExpired && sleepShake,
+    ) { viewModel.controller.restartAfterSleepTimer() }
 
     LaunchedEffect(state.current?.id) {
         tab = PlayerTab.ARTWORK
@@ -448,7 +472,7 @@ fun PlayerScreen(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth(0.84f)
-                                            .sizeIn(maxWidth = 316.dp, maxHeight = 316.dp)
+                                            .sizeIn(maxWidth = if (compact) 250.dp else 316.dp, maxHeight = if (compact) 250.dp else 316.dp)
                                             .aspectRatio(1f)
                                             .graphicsLayer {
                                                 scaleX = artworkScale
@@ -505,6 +529,17 @@ fun PlayerScreen(
                             isPlaying = state.isPlaying,
                             onSelect = { index -> viewModel.controller.playFromQueue(index) },
                             onRemove = { index -> viewModel.controller.removeFromQueue(index) },
+                            onSave = {
+                                queueSaveName = "Моя очередь"
+                                showQueueSave = true
+                            },
+                            onClear = { viewModel.controller.clearQueue() },
+                        )
+
+                        PlayerTab.INFO -> TrackInfoPanel(
+                            track = track,
+                            isDownloaded = downloadedIds.contains(track.id),
+                            onDeleteDownload = { viewModel.removeDownloadedTrack(track) },
                         )
                     }
                 }
@@ -522,10 +557,27 @@ fun PlayerScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .pointerInput(track.id) {
+                                    detectVerticalDragGestures(
+                                        onDragStart = { queueSwipe = 0f },
+                                        onVerticalDrag = { _, dragAmount ->
+                                            queueSwipe += dragAmount
+                                        },
+                                        onDragEnd = {
+                                            if (queueSwipe < -70f) tab = PlayerTab.QUEUE
+                                            queueSwipe = 0f
+                                        },
+                                        onDragCancel = { queueSwipe = 0f },
+                                    )
+                                },
+                        ) {
                             Text(
                                 text = track.title,
-                                style = MaterialTheme.typography.headlineSmall,
+                                style = if (compact) MaterialTheme.typography.titleLarge
+                                else MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color.White,
                                 maxLines = 1,
@@ -618,17 +670,29 @@ fun PlayerScreen(
                     val currentFraction = seekFraction ?: (state.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
                     val displayedPosMs = (currentFraction * duration).toLong()
 
-                    WavyAudioSlider(
-                        value = currentFraction,
-                        onValueChange = { seekFraction = it },
-                        onValueChangeFinished = {
-                            seekFraction?.let { viewModel.controller.seekTo((it * duration).toLong()) }
-                            seekFraction = null
-                        },
-                        isPlaying = state.isPlaying,
-                        activeColor = MaterialTheme.colorScheme.primary,
-                        trackColor = Color.White.copy(alpha = 0.24f),
-                    )
+                    if (wavySeekBar) {
+                        WavyAudioSlider(
+                            value = currentFraction,
+                            onValueChange = { seekFraction = it },
+                            onValueChangeFinished = {
+                                seekFraction?.let { viewModel.controller.seekTo((it * duration).toLong()) }
+                                seekFraction = null
+                            },
+                            isPlaying = state.isPlaying,
+                            activeColor = MaterialTheme.colorScheme.primary,
+                            trackColor = Color.White.copy(alpha = 0.24f),
+                        )
+                    } else {
+                        Slider(
+                            value = currentFraction,
+                            onValueChange = { seekFraction = it },
+                            onValueChangeFinished = {
+                                seekFraction?.let { viewModel.controller.seekTo((it * duration).toLong()) }
+                                seekFraction = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -667,11 +731,20 @@ fun PlayerScreen(
                             onClick = { viewModel.controller.previous() },
                             iconSize = 32.dp,
                         )
+                        val timerBadge = when {
+                            state.sleepTimerExpired -> "сон"
+                            state.sleepTimerEndOfTrack -> "конец"
+                            state.sleepTimerRemainingMs != null ->
+                                formatDuration(state.sleepTimerRemainingMs ?: 0L)
+                            else -> null
+                        }
                         ExpressivePlayButton(
                             isPlaying = state.isPlaying,
                             onClick = { viewModel.controller.togglePlayPause() },
-                            size = 72.dp,
-                            iconSize = 36.dp,
+                            onLongClick = { showSleepTimer = true },
+                            badge = timerBadge,
+                            size = if (compact) 64.dp else 72.dp,
+                            iconSize = if (compact) 32.dp else 36.dp,
                         )
                         ControlIconButton(
                             icon = Icons.Default.SkipNext,
@@ -708,9 +781,22 @@ fun PlayerScreen(
                         )
                         UtilityPill(
                             icon = Icons.Default.Bedtime,
-                            label = state.sleepTimerRemainingMs?.let { formatDuration(it) } ?: "Сон",
-                            active = state.sleepTimerRemainingMs != null,
-                            onClick = { showSleepTimer = true },
+                            label = when {
+                                state.sleepTimerExpired -> "Разбудить"
+                                state.sleepTimerEndOfTrack -> "До конца"
+                                state.sleepTimerRemainingMs != null ->
+                                    formatDuration(state.sleepTimerRemainingMs ?: 0L)
+                                else -> "Сон"
+                            },
+                            active = state.sleepTimerRemainingMs != null ||
+                                state.sleepTimerEndOfTrack || state.sleepTimerExpired,
+                            onClick = {
+                                if (state.sleepTimerExpired) {
+                                    viewModel.controller.restartAfterSleepTimer()
+                                } else {
+                                    showSleepTimer = true
+                                }
+                            },
                             modifier = Modifier.weight(1f),
                         )
                         UtilityPill(
@@ -804,12 +890,55 @@ fun PlayerScreen(
         )
     }
 
+    if (showQueueSave) {
+        AlertDialog(
+            onDismissRequest = { showQueueSave = false },
+            shape = RoundedCornerShape(ExpressiveCorners.ExtraLarge),
+            title = { Text("Сохранить очередь") },
+            text = {
+                OutlinedTextField(
+                    value = queueSaveName,
+                    onValueChange = { queueSaveName = it },
+                    singleLine = true,
+                    label = { Text("Название плейлиста") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.saveQueueAsPlaylist(queueSaveName.trim())
+                        showQueueSave = false
+                    },
+                    enabled = queueSaveName.isNotBlank(),
+                ) { Text("Сохранить") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showQueueSave = false }) { Text("Отмена") }
+            },
+        )
+    }
+
     if (showSleepTimer) {
         SleepTimerSheet(
             remainingMs = state.sleepTimerRemainingMs,
+            endOfTrackActive = state.sleepTimerEndOfTrack,
+            expired = state.sleepTimerExpired,
+            fade = sleepFade,
+            shake = sleepShake,
             onDismiss = { showSleepTimer = false },
             onSet = { minutes ->
                 viewModel.controller.setSleepTimer(minutes)
+                showSleepTimer = false
+            },
+            onSetEndOfTrack = {
+                viewModel.controller.setSleepTimerEndOfTrack()
+                showSleepTimer = false
+            },
+            onToggleFade = viewModel::setSleepFade,
+            onToggleShake = viewModel::setSleepShake,
+            onResume = {
+                viewModel.controller.restartAfterSleepTimer()
                 showSleepTimer = false
             },
             onCancelTimer = {
@@ -1371,7 +1500,22 @@ private fun QueuePanel(
     isPlaying: Boolean,
     onSelect: (Int) -> Unit,
     onRemove: (Int) -> Unit,
+    onSave: () -> Unit,
+    onClear: () -> Unit,
 ) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(queue, query) {
+        if (query.isBlank()) {
+            queue.withIndex().toList()
+        } else {
+            queue.withIndex().filter { (_, track) ->
+                track.title.contains(query, ignoreCase = true) ||
+                    track.artist.contains(query, ignoreCase = true) ||
+                    track.album.orEmpty().contains(query, ignoreCase = true)
+            }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1393,14 +1537,61 @@ private fun QueuePanel(
             modifier = Modifier.fillMaxSize(),
         ) {
             item {
-                Text(
-                    text = "Очередь · ${queue.size} трек(ов)",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Очередь · ${queue.size}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = onSave) {
+                        Icon(
+                            imageVector = Icons.Default.Save,
+                            contentDescription = "Сохранить очередь в плейлист",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    IconButton(onClick = onClear) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "Очистить очередь",
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp),
+                    singleLine = true,
+                    shape = RoundedCornerShape(ExpressiveCorners.Large),
+                    placeholder = { Text("Поиск в очереди") },
+                    leadingIcon = {
+                        Icon(Icons.Default.Search, contentDescription = null)
+                    },
+                    trailingIcon = {
+                        if (query.isNotBlank()) {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "Очистить")
+                            }
+                        }
+                    },
                 )
+                Spacer(modifier = Modifier.height(6.dp))
             }
-            itemsIndexed(queue, key = { index, track -> "$index-${track.id}" }) { index, track ->
+            itemsIndexed(
+                filtered,
+                key = { _, item -> "${item.index}-${item.value.id}" },
+            ) { _, item ->
+                val index = item.index
+                val track = item.value
                 TrackRow(
                     track = track,
                     onClick = { onSelect(index) },
@@ -1421,7 +1612,72 @@ private fun QueuePanel(
                     },
                 )
             }
+            if (filtered.isEmpty()) {
+                item {
+                    Text(
+                        text = "Ничего не найдено",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun TrackInfoPanel(
+    track: Track,
+    isDownloaded: Boolean,
+    onDeleteDownload: () -> Unit,
+) {
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(ExpressiveCorners.ExtraLarge))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.90f)),
+        contentPadding = PaddingValues(16.dp),
+    ) {
+        item {
+            Text(
+                text = "Информация о треке",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Black,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            TrackInfoContent(track = track)
+            if (isDownloaded) {
+                Spacer(modifier = Modifier.height(16.dp))
+                Button(
+                    onClick = { confirmDelete = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(ExpressiveCorners.Large),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) {
+                    Icon(Icons.Default.Delete, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Удалить скачанное")
+                }
+            }
+        }
+    }
+
+    if (confirmDelete) {
+        ConfirmDialog(
+            title = "Удалить скачанный трек?",
+            message = "Файл будет удалён с устройства. Трек останется в медиатеке и сможет играть онлайн.",
+            onConfirm = {
+                confirmDelete = false
+                onDeleteDownload()
+            },
+            onDismiss = { confirmDelete = false },
+        )
     }
 }
 
@@ -1430,8 +1686,16 @@ private fun QueuePanel(
 @Composable
 private fun SleepTimerSheet(
     remainingMs: Long?,
+    endOfTrackActive: Boolean,
+    expired: Boolean,
+    fade: Boolean,
+    shake: Boolean,
     onDismiss: () -> Unit,
     onSet: (Int) -> Unit,
+    onSetEndOfTrack: () -> Unit,
+    onToggleFade: (Boolean) -> Unit,
+    onToggleShake: (Boolean) -> Unit,
+    onResume: () -> Unit,
     onCancelTimer: () -> Unit,
 ) {
     val presets = listOf(15, 30, 45, 60, 90, 120)
@@ -1476,11 +1740,28 @@ private fun SleepTimerSheet(
                         fontWeight = FontWeight.Black,
                     )
                     Text(
-                        text = remainingMs?.let { "Осталось ${formatDuration(it)}" }
-                            ?: "Музыка плавно остановится сама",
+                        text = when {
+                            expired -> "Музыка остановлена. Встряхните телефон или нажмите «Продолжить»"
+                            endOfTrackActive -> "Остановится после текущего трека"
+                            remainingMs != null -> "Осталось ${formatDuration(remainingMs)}"
+                            else -> "Музыка плавно остановится сама"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+
+            if (expired) {
+                Spacer(modifier = Modifier.height(16.dp))
+                Button(
+                    onClick = onResume,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = CircleShape,
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Продолжить и перезапустить таймер")
                 }
             }
 
@@ -1503,6 +1784,12 @@ private fun SleepTimerSheet(
                 }
                 Spacer(modifier = Modifier.height(8.dp))
             }
+
+            Chip(
+                label = "До конца трека",
+                selected = endOfTrackActive,
+                onClick = onSetEndOfTrack,
+            )
 
             Spacer(modifier = Modifier.height(8.dp))
             Row(
@@ -1533,7 +1820,7 @@ private fun SleepTimerSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (remainingMs != null) {
+                if (remainingMs != null || endOfTrackActive || expired) {
                     FilledTonalButton(
                         onClick = onCancelTimer,
                         modifier = Modifier.weight(1f),
@@ -1556,6 +1843,45 @@ private fun SleepTimerSheet(
                     Text("Запустить")
                 }
             }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Плавное затухание",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "Последние 15 секунд звук уходит в тишину",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = fade, onCheckedChange = onToggleFade)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Встряхнуть, чтобы вернуть музыку",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "Работает после срабатывания таймера",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = shake, onCheckedChange = onToggleShake)
+            }
+
             Spacer(modifier = Modifier.height(4.dp))
             TextButton(
                 onClick = onDismiss,
