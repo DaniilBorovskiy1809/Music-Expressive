@@ -84,6 +84,7 @@ fun LibraryScreen(
     onArtistClick: (Artist) -> Unit,
     onPlaylistClick: (Long) -> Unit,
     onYandexPlaylistClick: (YandexRemotePlaylist) -> Unit,
+    onYandexLikesClick: () -> Unit,
     onNeedPermission: () -> Unit,
     initialTab: LibraryTab = LibraryTab.TRACKS,
     initialFavorites: Boolean = false,
@@ -348,6 +349,9 @@ fun LibraryScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
+                            }
+                            if (viewModel.isYandexConnected()) {
+                                YandexLikedCard(onClick = onYandexLikesClick)
                             }
                             when {
                                 state.yandexLoading -> Box(
@@ -817,6 +821,47 @@ private fun CreatePlaylistDialog(onCreate: (String) -> Unit, onDismiss: () -> Un
             TextButton(onClick = onDismiss) { Text("Отмена") }
         },
     )
+}
+
+@Composable
+private fun YandexLikedCard(onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 5.dp)
+            .clip(RoundedCornerShape(ExpressiveCorners.LargeIncreased))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(58.dp)
+                .clip(RoundedCornerShape(ExpressiveCorners.Medium))
+                .background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Default.Favorite,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Любимые",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = "Треки с отметкой «Мне нравится» в Яндекс Музыке",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
 }
 
 @Composable

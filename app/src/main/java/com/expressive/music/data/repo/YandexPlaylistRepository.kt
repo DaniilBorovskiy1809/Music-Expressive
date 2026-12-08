@@ -20,6 +20,8 @@ class YandexPlaylistRepository(
     suspend fun tracks(playlist: YandexRemotePlaylist): List<Track> =
         source.remotePlaylistTracksInternal(playlist.uid, playlist.kind)
 
+    suspend fun likedTracks(): List<Track> = source.remoteLikedTracksInternal()
+
     suspend fun addTrack(playlist: YandexRemotePlaylist, track: Track): Boolean =
         source.addTrackToRemoteInternal(playlist, track)
 

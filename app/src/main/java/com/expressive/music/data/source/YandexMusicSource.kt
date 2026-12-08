@@ -514,7 +514,28 @@ class YandexMusicSource : MusicSource {
             ?: throw IllegalStateException("Войдите в Яндекс Музыку")
         val (_, shortTracks) = fetchRemotePlaylist(uid, kind, token)
             ?: throw IllegalStateException("Не удалось загрузить плейлист Яндекса")
+        resolveShortTracks(shortTracks, token)
+    }
 
+    suspend fun remoteLikedTracksInternal(): List<Track> = withContext(Dispatchers.IO) {
+        val token = YandexSession.token?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("Войдите в Яндекс Музыку")
+        val uid = requireUid(token)
+        val body = Http.bodyString("$BASE/users/$uid/likes/tracks", baseHeaders(token))
+        val result = resultOf(body) as? JsonObject
+            ?: return@withContext emptyList()
+        val library = result["library"] as? JsonObject
+            ?: return@withContext emptyList()
+        val shortTracks = library["tracks"] as? JsonArray
+            ?: return@withContext emptyList()
+        resolveShortTracks(shortTracks, token)
+    }
+
+    /** Превращает TrackShort-список (плейлист/лайки) в полноценные треки. */
+    private suspend fun resolveShortTracks(
+        shortTracks: JsonArray,
+        token: String,
+    ): List<Track> {
         val shorts = shortTracks.filterIsInstance<JsonObject>()
         val inlineTracks = LinkedHashMap<String, Track>()
         val pending = ArrayList<String>()
@@ -522,11 +543,16 @@ class YandexMusicSource : MusicSource {
             val id = item.str("id") ?: continue
             val album = item.str("album_id") ?: item.str("albumId")
             val key = if (album.isNullOrBlank()) id else "$id:$album"
-            val parsed = if (item.str("title") != null) parseTrack(item) else null
+            val fullTrack = item["track"] as? JsonObject
+            val parsed = when {
+                fullTrack != null -> parseTrack(fullTrack)
+                item.str("title") != null -> parseTrack(item)
+                else -> null
+            }
             if (parsed != null) inlineTracks[key] = parsed else pending += key
         }
         val fetched = fetchTracksBatch(pending, token)
-        return@withContext shorts.mapNotNull { item ->
+        return shorts.mapNotNull { item ->
             val id = item.str("id") ?: return@mapNotNull null
             val album = item.str("album_id") ?: item.str("albumId")
             val key = if (album.isNullOrBlank()) id else "$id:$album"
@@ -549,7 +575,10 @@ class YandexMusicSource : MusicSource {
         if (ids.isEmpty()) return emptyMap()
         val result = LinkedHashMap<String, Track>()
         for (chunk in ids.distinct().chunked(50)) {
-            val fields = chunk.map { "track-ids" to it } + listOf("with-positions" to "false")
+            val fields = listOf(
+                "track-ids" to chunk.joinToString(","),
+                "with-positions" to "false",
+            )
             val (code, body) = runCatching {
                 Http.postForm("$BASE/tracks", fields, baseHeaders(token))
             }.getOrNull() ?: continue
@@ -956,6 +985,9 @@ class YandexMusicSource : MusicSource {
 
         suspend fun remotePlaylistTracks(uid: Long, kind: Int): List<Track> =
             shared.remotePlaylistTracksInternal(uid, kind)
+
+        suspend fun remoteLikedTracks(): List<Track> =
+            shared.remoteLikedTracksInternal()
 
         suspend fun addTrackToRemote(playlist: YandexRemotePlaylist, track: Track): Boolean =
             shared.addTrackToRemoteInternal(playlist, track)

@@ -79,6 +79,7 @@ object Routes {
     const val ARTIST = "artist/{artistName}"
     const val PLAYLIST = "playlist/{playlistId}"
     const val YANDEX_PLAYLIST = "yandexPlaylist/{uid}/{kind}?title={title}"
+    const val YANDEX_LIKES = "yandexLikes"
     const val PLAYER = "player"
 
     fun library(tabIndex: Int = 0, favorites: Boolean = false) =
@@ -145,18 +146,6 @@ fun AppRoot(
     val scope = rememberCoroutineScope()
 
     BackHandler(enabled = playerOpen) { playerOpen = false }
-
-    // Возврат из медиатеки (в т.ч. открытой плиткой «Любимые» на главной)
-    // всегда ведёт на главный экран, даже если в стеке остались вложенные переходы.
-    BackHandler(enabled = !playerOpen && currentRoute?.startsWith("library") == true) {
-        val popped = navController.popBackStack(Routes.HOME, inclusive = false)
-        if (!popped) {
-            navController.navigate(Routes.HOME) {
-                popUpTo(navController.graph.id) { inclusive = true }
-                launchSingleTop = true
-            }
-        }
-    }
 
     CompositionLocalProvider(
         LocalAlbumNavigation provides { key -> navController.navigate(Routes.album(key)) },
@@ -304,6 +293,7 @@ fun AppRoot(
                     onYandexPlaylistClick = { playlist ->
                         navController.navigate(Routes.yandexPlaylist(playlist))
                     },
+                    onYandexLikesClick = { navController.navigate(Routes.YANDEX_LIKES) },
                     onNeedPermission = onRequestPermissions,
                     initialTab = LibraryTab.entries.getOrElse(tabIndex) { LibraryTab.TRACKS },
                     initialFavorites = favorites,
@@ -357,6 +347,15 @@ fun AppRoot(
                     uid = entry.arguments?.getLong("uid") ?: 0L,
                     kind = entry.arguments?.getInt("kind") ?: 0,
                     title = decodeArg(entry.arguments?.getString("title").orEmpty()),
+                    onBack = { navController.popBackStack() },
+                )
+            }
+
+            composable(Routes.YANDEX_LIKES) {
+                YandexPlaylistScreen(
+                    uid = 0L,
+                    kind = -1,
+                    title = "Любимые",
                     onBack = { navController.popBackStack() },
                 )
             }

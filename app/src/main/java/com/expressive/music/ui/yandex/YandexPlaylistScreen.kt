@@ -68,12 +68,16 @@ fun YandexPlaylistScreen(
     val playlist = remember(uid, kind, title) {
         YandexRemotePlaylist(uid = uid, kind = kind, title = title, trackCount = 0)
     }
+    val isLiked = kind < 0
 
     LaunchedEffect(uid, kind, refreshToken) {
         loading = true
         error = null
         val result = runCatching {
-            withContext(Dispatchers.IO) { container.yandexPlaylists.tracks(playlist) }
+            withContext(Dispatchers.IO) {
+                if (isLiked) container.yandexPlaylists.likedTracks()
+                else container.yandexPlaylists.tracks(playlist)
+            }
         }
         tracks = result.getOrDefault(emptyList())
         error = result.exceptionOrNull()?.message
@@ -97,7 +101,11 @@ fun YandexPlaylistScreen(
                     fontWeight = FontWeight.Black,
                 )
                 Text(
-                    text = "Плейлист Яндекс Музыки · ${tracks.size} трек(ов)",
+                    text = if (isLiked) {
+                        "Любимые треки · Яндекс Музыка · ${tracks.size}"
+                    } else {
+                        "Плейлист Яндекс Музыки · ${tracks.size} трек(ов)"
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -145,23 +153,27 @@ fun YandexPlaylistScreen(
                                 onPlayNext = { container.player.playNext(track) },
                                 onAddToQueue = { container.player.addToQueue(track) },
                                 onRemoveFromLibrary = null,
-                                onDelete = {
-                                    scope.launch {
-                                        val result = runCatching {
-                                            withContext(Dispatchers.IO) {
-                                                container.yandexPlaylists.removeTrack(playlist, track)
+                                onDelete = if (isLiked) {
+                                    null
+                                } else {
+                                    {
+                                        scope.launch {
+                                            val result = runCatching {
+                                                withContext(Dispatchers.IO) {
+                                                    container.yandexPlaylists.removeTrack(playlist, track)
+                                                }
                                             }
+                                            result.fold(
+                                                onSuccess = { refreshToken++ },
+                                                onFailure = {
+                                                    Toast.makeText(
+                                                        context,
+                                                        it.message ?: "Не удалось удалить трек",
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                },
+                                            )
                                         }
-                                        result.fold(
-                                            onSuccess = { refreshToken++ },
-                                            onFailure = {
-                                                Toast.makeText(
-                                                    context,
-                                                    it.message ?: "Не удалось удалить трек",
-                                                    Toast.LENGTH_SHORT,
-                                                ).show()
-                                            },
-                                        )
                                     }
                                 },
                             )

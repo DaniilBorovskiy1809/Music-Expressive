@@ -1,5 +1,7 @@
 package com.expressive.music.ui.settings
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -71,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -110,7 +113,6 @@ fun SettingsScreen(
     var showDeezerLogin by remember { mutableStateOf(false) }
     var showDeezerTokenDialog by remember { mutableStateOf(false) }
     var deezerTokenInput by remember { mutableStateOf("") }
-    var showVkLogin by remember { mutableStateOf(false) }
     var showVkTokenDialog by remember { mutableStateOf(false) }
     var vkTokenInput by remember { mutableStateOf("") }
     var showDownloadQueue by remember { mutableStateOf(false) }
@@ -118,6 +120,7 @@ fun SettingsScreen(
     var downloadFolderInput by remember(state.downloadFolder) { mutableStateOf(state.downloadFolder) }
     var settingsQuery by remember { mutableStateOf("") }
     var showSettingsHints by remember { mutableStateOf(false) }
+    val context = LocalContext.current
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip"),
@@ -682,7 +685,21 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        TextButton(onClick = { showVkLogin = true }) {
+                        TextButton(
+                            onClick = {
+                                viewModel.startVkAuth { url ->
+                                    runCatching {
+                                        val intent = Intent(
+                                            Intent.ACTION_VIEW,
+                                            Uri.parse(url),
+                                        ).addCategory(Intent.CATEGORY_BROWSABLE)
+                                        context.startActivity(
+                                            Intent.createChooser(intent, "Вход в VK Музыку"),
+                                        )
+                                    }
+                                }
+                            },
+                        ) {
                             Text("Войти")
                         }
                     }
@@ -1343,16 +1360,6 @@ fun SettingsScreen(
                 showDeezerTokenDialog = false
             },
             onDismiss = { showDeezerTokenDialog = false },
-        )
-    }
-
-    if (showVkLogin) {
-        VkLoginDialog(
-            onToken = { token ->
-                viewModel.setVkToken(token)
-                showVkLogin = false
-            },
-            onDismiss = { showVkLogin = false },
         )
     }
 
