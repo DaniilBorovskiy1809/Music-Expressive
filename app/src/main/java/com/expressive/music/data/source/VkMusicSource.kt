@@ -187,7 +187,34 @@ class VkMusicSource : MusicSource {
         const val SOURCE_ID = "vk"
         const val SOURCE_TITLE = "VK Музыка"
         const val PREFIX = "vk://"
+        const val REDIRECT_SCHEME = "vk51778446"
+
+        /**
+         * OAuth-страница VK с redirect_uri из официального Android-клиента
+         * (`vk51778446://authorize`). Такой redirect разрешён и позволяет
+         * поймать access_token через собственный intent-filter.
+         */
+        const val AUTH_URL =
+            "https://oauth.vk.com/authorize" +
+                "?client_id=51778446" +
+                "&scope=audio%2Coffline" +
+                "&redirect_uri=vk51778446%3A%2F%2Fauthorize" +
+                "&display=mobile&response_type=token&v=5.199"
+
         private const val API_VERSION = "5.199"
+
+        /** Вытаскивает access_token из query или fragment redirect-ссылки VK. */
+        fun parseAuthRedirect(url: String): String? {
+            val fragment = url.substringAfter('#', "")
+            val query = url.substringAfter('?', "").substringBefore('#')
+            val raw = Regex("""(?:^|&)access_token=([^&]+)""")
+                .find(fragment)
+                ?.groupValues?.getOrNull(1)
+                ?: Regex("""(?:^|&)access_token=([^&]+)""")
+                    .find(query)
+                    ?.groupValues?.getOrNull(1)
+            return raw?.takeIf { it.isNotBlank() }?.let { Uri.decode(it) }
+        }
 
         private val streamCache = ConcurrentHashMap<String, ResolvedVkStream>()
         private val shared by lazy { VkMusicSource() }

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -15,13 +16,18 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.expressive.music.data.repo.AccentPalette
 import com.expressive.music.data.repo.ThemeMode
+import com.expressive.music.data.source.VkMusicSource
 import com.expressive.music.ui.LocalApp
 import com.expressive.music.ui.navigation.AppRoot
 import com.expressive.music.ui.theme.MusicTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
     private var permissionLauncher: androidx.activity.result.ActivityResultLauncher<Array<String>>? = null
+    private val authScope = CoroutineScope(Dispatchers.Main.immediate)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -62,6 +68,23 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleViewIntent(intent: Intent?, container: com.expressive.music.di.AppContainer) {
+        val data = intent?.data
+        if (data?.scheme == VkMusicSource.REDIRECT_SCHEME) {
+            val token = VkMusicSource.parseAuthRedirect(data.toString())
+            if (token.isNullOrBlank()) {
+                Toast.makeText(this, "VK не вернул access_token — попробуйте войти ещё раз", Toast.LENGTH_LONG).show()
+            } else {
+                authScope.launch {
+                    container.preferences.setVkToken(token)
+                    Toast.makeText(
+                        this@MainActivity,
+                        "VK Музыка подключена",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+            return
+        }
         val url = intent?.dataString?.takeIf { it.startsWith("http") } ?: return
         container.pendingExternalUrl.value = url
     }
