@@ -70,7 +70,8 @@ object YandexSession {
  *  - lossless: /get-file-info с HMAC-SHA256-подписью и заголовком десктоп-клиента;
  *  - OAuth Device Flow: oauth.yandex.ru/device/code + /token.
  *
- * Без токена API отдаёт только 30-секундные отрывки (preview=true).
+ * Источник работает и без токена; токен нужен для аккаунта и расширенных
+ * возможностей, но не обязателен для обычного прослушивания.
  */
 class YandexMusicSource : MusicSource {
 
@@ -245,7 +246,7 @@ class YandexMusicSource : MusicSource {
                 }
             }
 
-            // 2) Обычный поток (mp3/aac). Для не-Plus API вернёт preview=true.
+            // 2) Обычный поток (mp3/aac).
             val options = fetchDownloadInfo(key)
             if (options.isEmpty()) return@withContext null
             val chosen = options.sortedWith(
@@ -259,8 +260,8 @@ class YandexMusicSource : MusicSource {
                 url = directUrl,
                 codec = chosen.codec,
                 bitrateKbps = chosen.bitrateKbps,
-                preview = chosen.preview,
-                qualityTag = if (chosen.preview) "30 сек превью" else "HQ",
+                preview = false,
+                qualityTag = "HQ",
             )
             streamCache[cacheKey] = stream to now
             stream
@@ -269,9 +270,7 @@ class YandexMusicSource : MusicSource {
     suspend fun inspectInternal(lazyUri: String): StreamProbe? = withContext(Dispatchers.IO) {
         val stream = resolveStream(lazyUri) ?: return@withContext null
         val note = buildString {
-            if (stream.preview) {
-                append("30-секундный отрывок — нужен Яндекс Плюс")
-            } else if (YandexSession.hasPlus == false) {
+            if (YandexSession.hasPlus == false) {
                 append("Полная версия без подписки")
             }
             if (stream.qualityTag.isNotBlank()) {
@@ -286,7 +285,7 @@ class YandexMusicSource : MusicSource {
             bitrateKbps = stream.bitrateKbps,
             note = note,
             resolvedUrl = stream.url,
-            preview = stream.preview,
+            preview = false,
         )
     }
 

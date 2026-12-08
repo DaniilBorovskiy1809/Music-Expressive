@@ -294,7 +294,10 @@ fun PlayerScreen(
                     )
                     if (!track?.sourceName.isNullOrBlank()) {
                         Text(
-                            text = track?.sourceName.orEmpty(),
+                            text = buildString {
+                                append(track?.sourceName.orEmpty())
+                                if (track?.isPreview == true) append(" · только 30 сек")
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,

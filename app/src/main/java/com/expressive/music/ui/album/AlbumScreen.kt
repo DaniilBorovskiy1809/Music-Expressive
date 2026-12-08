@@ -32,6 +32,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,10 +46,16 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.expressive.music.data.model.Album
+import com.expressive.music.data.model.Track
+import com.expressive.music.ui.LocalApp
 import com.expressive.music.ui.components.Artwork
 import com.expressive.music.ui.components.EmptyState
+import com.expressive.music.ui.components.PlaylistPickerDialog
+import com.expressive.music.ui.components.TrackActionsMenu
 import com.expressive.music.ui.components.TrackRow
 import com.expressive.music.ui.theme.ExpressiveCorners
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 
 @Composable
 fun AlbumScreen(
@@ -57,6 +67,12 @@ fun AlbumScreen(
 ) {
     LaunchedEffect(albumKey) { viewModel.load(albumKey) }
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val container = LocalApp.current
+    val scope = rememberCoroutineScope()
+    val playlists by remember(container) {
+        container?.library?.playlists() ?: flowOf(emptyList())
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    var pickedTrack by remember { mutableStateOf<Track?>(null) }
 
     Column(modifier = modifier.fillMaxSize()) {
         Row(
@@ -112,9 +128,45 @@ fun AlbumScreen(
                     onClick = { viewModel.play(index) },
                     index = index,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                    trailing = {
+                        TrackActionsMenu(
+                            track = track,
+                            onPlayNext = { container?.player?.playNext(track) },
+                            onAddToQueue = { container?.player?.addToQueue(track) },
+                            onDownload = if (track.isLocal) {
+                                null
+                            } else {
+                                ({ scope.launch { container?.downloads?.request(track) } })
+                            },
+                            onToggleFavorite = {
+                                scope.launch { container?.library?.toggleFavorite(track) }
+                            },
+                            onAddToPlaylist = { pickedTrack = track },
+                        )
+                    },
                 )
             }
         }
+    }
+
+    pickedTrack?.let { track ->
+        PlaylistPickerDialog(
+            playlists = playlists,
+            onPick = { playlistId ->
+                scope.launch { container?.library?.addToPlaylist(playlistId, track) }
+                pickedTrack = null
+            },
+            onCreate = { name ->
+                scope.launch {
+                    val playlistId = container?.library?.createPlaylist(name)
+                    if (playlistId != null) {
+                        container?.library?.addToPlaylist(playlistId, track)
+                    }
+                }
+                pickedTrack = null
+            },
+            onDismiss = { pickedTrack = null },
+        )
     }
 }
 

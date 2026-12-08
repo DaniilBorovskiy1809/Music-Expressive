@@ -254,17 +254,32 @@ class SoundCloudSource : MusicSource {
         val artist = user?.str("username")?.trim()?.takeIf { it.isNotBlank() } ?: "SoundCloud"
         val artwork = item.str("artwork_url")?.replace("-large.", "-t500x500.")
             ?: user?.str("avatar_url")?.replace("-large.", "-t500x500.")
-        val track = Track(
+        val durationMs = item.long("duration")
+        val fullDurationMs = item.long("full_duration")
+        val transcodings = ((item["media"] as? JsonObject)
+            ?.get("transcodings") as? JsonArray)
+            ?.filterIsInstance<JsonObject>()
+            .orEmpty()
+        // SoundCloud помечает платные треки policy=SNIP и отдаёт 30-секундные
+        // transcodings с snipped=true. Обычные треки (даже MONETIZE/BLACKBOX)
+        // при этом играют полностью — их не трогаем.
+        val isSnipped = transcodings.any { it.bool("snipped") == true }
+        val isTruncated = durationMs != null && fullDurationMs != null &&
+            fullDurationMs - durationMs > 2_000L
+        val isPreview = item.str("policy").equals("SNIP", ignoreCase = true) ||
+            isSnipped ||
+            isTruncated
+        return Track(
             id = "sc:$numericId",
             title = trackTitle,
             artist = artist,
-            durationMs = item.long("duration"),
+            durationMs = durationMs,
             artworkUri = artwork,
             playbackUri = NewPipeBridge.PREFIX_SOUNDCLOUD + permalink,
             sourceId = id,
             sourceName = title,
+            isPreview = isPreview,
         )
-        return track
     }
 
     private fun parseDirectAlbum(item: JsonObject): Album? {

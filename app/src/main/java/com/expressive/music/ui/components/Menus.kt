@@ -311,9 +311,9 @@ fun TrackInfoDialog(track: Track, onDismiss: () -> Unit) {
                     InfoRow("Провайдер потока", probe?.provider ?: track.sourceName)
                     InfoRow("Качество", probe?.qualityLine() ?: if (failed) "недоступно" else "неизвестно")
                     probe?.note?.let { InfoRow("Примечание", it) }
-                    if (probe?.preview == true) {
+                    if (track.isPreview) {
                         Text(
-                            text = "Это 30-секундный отрывок. Полная версия доступна с Яндекс Плюсом.",
+                            text = "Полная версия доступна только с подпиской SoundCloud Go+.",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.padding(top = 6.dp),
@@ -680,14 +680,6 @@ fun DownloadQualityDialog(
                     Spacer(modifier = Modifier.height(8.dp))
                 }
 
-                if (track.sourceId == "yandex") {
-                    Text(
-                        text = "Без Яндекс Плюса доступен только 30-секундный отрывок.",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
-                }
                 if (selected == StreamQuality.LOSSLESS) {
                     Text(
                         text = "Если Lossless недоступен, автоматически скачается HIGH.",

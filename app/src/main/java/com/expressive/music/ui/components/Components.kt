@@ -281,6 +281,21 @@ fun TrackRow(
             )
             Spacer(modifier = Modifier.width(6.dp))
         }
+        if (track.isPreview) {
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.tertiaryContainer)
+                    .padding(horizontal = 7.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    text = "30 сек",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                )
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+        }
         trailing()
     }
 }

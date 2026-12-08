@@ -278,14 +278,11 @@ fun SettingsScreen(
                             )
                             Text(
                                 text = when {
-                                    state.yandexToken.isBlank() -> "Не подключено · только 30-сек превью"
+                                    state.yandexToken.isBlank() -> "Не подключено · поиск и прослушивание"
                                     state.yandexChecking -> "Проверяем аккаунт…"
                                     state.yandexHasPlus == true ->
                                         state.yandexLogin?.let { "Подключено: $it · Плюс активен" }
                                             ?: "Яндекс Плюс активен"
-                                    state.yandexHasPlus == false ->
-                                        state.yandexLogin?.let { "Подключено: $it · без Плюса" }
-                                            ?: "Подключено · без Плюса"
                                     else -> state.yandexLogin?.let { "Подключено: $it" } ?: "Подключено"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
@@ -316,8 +313,8 @@ fun SettingsScreen(
                                     text = when {
                                         state.yandexToken.isBlank() -> "Выкл"
                                         state.yandexHasPlus == true -> "Plus"
-                                        state.yandexHasPlus == false -> "30 сек"
-                                        else -> "?"
+                                        state.yandexHasPlus == false -> "OK"
+                                        else -> "OK"
                                     },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (state.yandexHasPlus == true) {
@@ -328,15 +325,6 @@ fun SettingsScreen(
                                 )
                             }
                         }
-                    }
-
-                    if (state.yandexToken.isBlank() || state.yandexHasPlus == false) {
-                        Text(
-                            text = "Без Яндекс Плюса доступны только 30-секундные отрывки.",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
-                        )
                     }
 
                     DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
@@ -695,7 +683,7 @@ fun SettingsScreen(
             text = {
                 Column {
                     Text(
-                        text = "Вставьте токен из Яндекс Музыки. Без Плюса источник отдаёт только 30-секундные отрывки.",
+                        text = "Вставьте токен из Яндекс Музыки, чтобы подключить аккаунт и открыть доступ к его настройкам.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

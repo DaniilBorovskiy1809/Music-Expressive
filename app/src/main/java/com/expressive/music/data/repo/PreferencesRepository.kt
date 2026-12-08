@@ -102,7 +102,7 @@ class PreferencesRepository(private val context: Context) {
     val parallelDownloads: Flow<Boolean> = context.settingsStore.data
         .map { prefs -> prefs[keyParallelDownloads] ?: false }
 
-    /** OAuth-токен Яндекс Музыки. Пусто = только 30-секундные превью. */
+    /** OAuth-токен Яндекс Музыки для доступа к аккаунту. */
     val yandexToken: Flow<String?> = context.settingsStore.data
         .map { prefs ->
             val value = prefs[keyYandexToken]?.trim()?.takeIf { it.isNotBlank() }
