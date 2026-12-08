@@ -182,7 +182,7 @@ class YandexMusicSource : MusicSource {
 
     // --------------------------------------------------------------- playback
 
-    suspend fun resolvePlayableUrl(
+    suspend fun resolvePlayableUrlInternal(
         lazyUri: String,
         forceRefresh: Boolean = false,
         requestedQuality: StreamQuality? = null,
@@ -238,7 +238,7 @@ class YandexMusicSource : MusicSource {
             stream
         }
 
-    suspend fun inspect(lazyUri: String): StreamProbe? = withContext(Dispatchers.IO) {
+    suspend fun inspectInternal(lazyUri: String): StreamProbe? = withContext(Dispatchers.IO) {
         val stream = resolveStream(lazyUri) ?: return@withContext null
         val note = buildString {
             if (stream.preview) {
@@ -346,7 +346,7 @@ class YandexMusicSource : MusicSource {
 
     // ---------------------------------------------------------------- account
 
-    suspend fun accountStatus(token: String?): YandexAccountStatus = withContext(Dispatchers.IO) {
+    suspend fun accountStatusInternal(token: String?): YandexAccountStatus = withContext(Dispatchers.IO) {
         val effective = token?.trim()?.takeIf { it.isNotBlank() }
         if (effective == null) {
             YandexSession.hasPlus = null
@@ -391,7 +391,7 @@ class YandexMusicSource : MusicSource {
 
     // ----------------------------------------------------------- device flow
 
-    suspend fun requestDeviceCode(): YandexDeviceCode? = withContext(Dispatchers.IO) {
+    suspend fun requestDeviceCodeInternal(): YandexDeviceCode? = withContext(Dispatchers.IO) {
         val (code, body) = postForm(
             url = "$OAUTH_BASE/device/code",
             form = mapOf(
@@ -417,7 +417,7 @@ class YandexMusicSource : MusicSource {
         )
     }
 
-    suspend fun pollDeviceToken(deviceCode: String): YandexPollResult = withContext(Dispatchers.IO) {
+    suspend fun pollDeviceTokenInternal(deviceCode: String): YandexPollResult = withContext(Dispatchers.IO) {
         val (code, body) = postForm(
             url = "$OAUTH_BASE/token",
             form = mapOf(
@@ -620,6 +620,26 @@ class YandexMusicSource : MusicSource {
         const val PREFIX = "yandex://"
         const val SOURCE_ID = "yandex"
         const val SOURCE_TITLE = "Яндекс Музыка"
+
+        /** Общий экземпляр для вызовов из NewPipeBridge/Settings без доступа к AppContainer. */
+        private val shared: YandexMusicSource by lazy { YandexMusicSource() }
+
+        suspend fun resolvePlayableUrl(
+            lazyUri: String,
+            forceRefresh: Boolean = false,
+            requestedQuality: StreamQuality? = null,
+        ): String? = shared.resolvePlayableUrlInternal(lazyUri, forceRefresh, requestedQuality)
+
+        suspend fun inspect(lazyUri: String): StreamProbe? = shared.inspectInternal(lazyUri)
+
+        suspend fun accountStatus(token: String?): YandexAccountStatus =
+            shared.accountStatusInternal(token)
+
+        suspend fun requestDeviceCode(): YandexDeviceCode? =
+            shared.requestDeviceCodeInternal()
+
+        suspend fun pollDeviceToken(deviceCode: String): YandexPollResult =
+            shared.pollDeviceTokenInternal(deviceCode)
 
         private const val BASE = "https://api.music.yandex.net"
         private const val OAUTH_BASE = "https://oauth.yandex.ru"
