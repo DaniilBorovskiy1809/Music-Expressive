@@ -146,7 +146,7 @@ class YouTubeMusicSource : MusicSource {
     )
 
     private val ytmSearchCache = ConcurrentHashMap<String, Pair<YtmSearchResult, Long>>()
-    private const val YTM_SEARCH_TTL_MS = 2 * 60 * 1000L
+    private val ytmSearchTtlMs = 2 * 60 * 1000L
 
     private val ytmContext = """
         "context": {
@@ -163,7 +163,7 @@ class YouTubeMusicSource : MusicSource {
         val cacheKey = query.trim().lowercase()
         val now = System.currentTimeMillis()
         ytmSearchCache[cacheKey]?.let { (result, savedAt) ->
-            if (now - savedAt < YTM_SEARCH_TTL_MS) return result
+            if (now - savedAt < ytmSearchTtlMs) return result
         }
 
         val payload = """{ $ytmContext, "query": ${JsonPrimitive(query)} }"""
