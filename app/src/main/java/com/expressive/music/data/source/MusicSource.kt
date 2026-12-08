@@ -120,7 +120,10 @@ class SourceRegistry(private val sources: List<MusicSource>) {
                     val tracks = withTimeoutOrNull(timeoutMs) {
                         runCatching { source.search(query, limit) }.getOrDefault(emptyList())
                     }
-                    val ranked = tracks?.let { TrackRanker.rank(it, query, limit) } ?: emptyList()
+                    val ranked = tracks?.let { found ->
+                        runCatching { TrackRanker.rank(found, query, limit) }
+                            .getOrDefault(found.take(limit))
+                    } ?: emptyList()
                     SearchGroup(
                         sourceId = source.id,
                         sourceTitle = source.title,
@@ -132,11 +135,14 @@ class SourceRegistry(private val sources: List<MusicSource>) {
                 if (sourceId != null || groups.size <= 1) {
                     groups
                 } else {
-                    val best = TrackRanker.rank(
-                        groups.flatMap { it.tracks }.distinctBy { "${it.artist.lowercase()}:${it.title.lowercase()}" },
-                        query,
-                        limit = 10,
-                    )
+                    val best = runCatching {
+                        TrackRanker.rank(
+                            groups.flatMap { it.tracks }
+                                .distinctBy { "${it.artist.lowercase()}:${it.title.lowercase()}" },
+                            query,
+                            limit = 10,
+                        )
+                    }.getOrDefault(emptyList())
                     if (best.isEmpty()) groups
                     else listOf(SearchGroup("best", "Лучшее совпадение", best)) + groups
                 }

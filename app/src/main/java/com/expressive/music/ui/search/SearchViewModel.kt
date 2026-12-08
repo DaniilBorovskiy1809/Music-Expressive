@@ -10,8 +10,6 @@ import com.expressive.music.data.model.Track
 import com.expressive.music.util.looksLikeUrl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -99,36 +97,33 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
 
         val offline = container.preferences.isOfflineMode()
         val filter = if (offline) "local" else _state.value.sourceFilter
-        val result = withContext(Dispatchers.IO) {
+        val urlMode = !offline && looksLikeUrl(query)
+
+        // Сначала показываем треки. Поиск альбомов — отдельный best-effort этап:
+        // медленный/недоступный источник альбомов больше не блокирует весь поиск.
+        val groupsResult = withContext(Dispatchers.IO) {
             runCatching {
-                if (!offline && looksLikeUrl(query)) {
-                    container.registry.resolveUrl(query) to emptyList<Album>()
+                if (urlMode) {
+                    container.registry.resolveUrl(query)
                 } else {
-                    coroutineScope {
-                        val albums = async {
-                            container.registry.searchAlbums(
-                                query = query,
-                                sourceId = filter,
-                                limit = 12,
-                            )
-                        }
-                        val groups = container.registry.search(
-                            query = query,
-                            sourceId = filter,
-                            limit = 25,
-                        )
-                        groups to albums.await()
-                    }
+                    container.registry.search(
+                        query = query,
+                        sourceId = filter,
+                        limit = 25,
+                        timeoutMs = 12_000,
+                    )
                 }
             }
         }
 
-        result.fold(
-            onSuccess = { (groups, albums) ->
+        if (_state.value.query.trim() != query) return
+
+        groupsResult.fold(
+            onSuccess = { groups ->
                 _state.value = _state.value.copy(
                     loading = false,
                     groups = groups,
-                    albums = albums,
+                    albums = emptyList(),
                     error = null,
                 )
             },
@@ -139,8 +134,25 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
                     albums = emptyList(),
                     error = error.message ?: "Ошибка источника",
                 )
+                return
             },
         )
+
+        if (urlMode) return
+
+        val albums = withContext(Dispatchers.IO) {
+            runCatching {
+                container.registry.searchAlbums(
+                    query = query,
+                    sourceId = filter,
+                    limit = 12,
+                    timeoutMs = 8_000,
+                )
+            }.getOrDefault(emptyList())
+        }
+        if (_state.value.query.trim() == query) {
+            _state.value = _state.value.copy(albums = albums)
+        }
     }
 
     fun play(tracks: List<Track>, index: Int) {

@@ -90,7 +90,7 @@ class YandexMusicSource : MusicSource {
             ?.toString()
             ?: return@withContext emptyList()
 
-        val body = runCatching { Http.bodyString(url, baseHeaders()) }.getOrNull()
+        val body = runCatching { Http.bodyString(url, baseHeaders(token = null)) }.getOrNull()
             ?: return@withContext emptyList()
         val result = resultOf(body) as? JsonObject ?: return@withContext emptyList()
         val items = (result["tracks"] as? JsonObject)?.get("results") as? JsonArray
@@ -113,7 +113,7 @@ class YandexMusicSource : MusicSource {
                 ?.toString()
                 ?: return@withContext emptyList()
 
-            val body = runCatching { Http.bodyString(url, baseHeaders()) }.getOrNull()
+            val body = runCatching { Http.bodyString(url, baseHeaders(token = null)) }.getOrNull()
                 ?: return@withContext emptyList()
             val result = resultOf(body) as? JsonObject ?: return@withContext emptyList()
             val albumsNode = result["albums"]
@@ -132,7 +132,7 @@ class YandexMusicSource : MusicSource {
         val albumId = albumKey.substringAfter('|', albumKey).substringBefore('|').trim()
         if (albumId.isBlank()) return@withContext emptyList()
         val url = "$BASE/albums/$albumId/with-tracks"
-        val body = runCatching { Http.bodyString(url, baseHeaders()) }.getOrNull()
+        val body = runCatching { Http.bodyString(url, baseHeaders(token = null)) }.getOrNull()
             ?: return@withContext emptyList()
         val result = resultOf(body) as? JsonObject ?: return@withContext emptyList()
         val volumes = result["volumes"] as? JsonArray
@@ -174,7 +174,7 @@ class YandexMusicSource : MusicSource {
             ?.toString()
             ?: return@withContext emptyList()
 
-        val body = runCatching { Http.bodyString(requestUrl, baseHeaders()) }.getOrNull()
+        val body = runCatching { Http.bodyString(requestUrl, baseHeaders(token = null)) }.getOrNull()
         val result = body?.let(::resultOf) as? JsonArray
         val parsed = result?.filterIsInstance<JsonObject>()?.firstOrNull()?.let(::parseTrack)
         if (parsed != null) listOf(parsed) else listOf(fallbackTrack(key, trackId))
