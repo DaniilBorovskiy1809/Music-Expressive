@@ -633,7 +633,7 @@ private fun DownloadsTab(
     pendingDelete?.let { trackId ->
         ConfirmDialog(
             title = "Удалить загрузку?",
-            message = "Файл будет удалён из медиатеки устройства",
+            message = "Файл будет удалён с устройства. Если трек не сохранён в избранном или плейлистах, он исчезнет из медиатеки.",
             onConfirm = { onDelete(trackId) },
             onDismiss = { pendingDelete = null },
         )

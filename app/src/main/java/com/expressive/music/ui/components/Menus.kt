@@ -321,6 +321,7 @@ fun TrackInfoDialog(track: Track, onDismiss: () -> Unit) {
                     text = track.title,
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -445,6 +446,7 @@ private fun InfoRow(label: String, value: String, monospace: Boolean = false) {
                 MaterialTheme.typography.bodyMedium
             },
             fontWeight = if (monospace) FontWeight.Normal else FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
         )
     }

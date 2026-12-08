@@ -1646,6 +1646,7 @@ private fun TrackInfoPanel(
                 text = "Информация о треке",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Black,
+                color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.height(10.dp))
             TrackInfoContent(track = track)
@@ -1671,7 +1672,7 @@ private fun TrackInfoPanel(
     if (confirmDelete) {
         ConfirmDialog(
             title = "Удалить скачанный трек?",
-            message = "Файл будет удалён с устройства. Трек останется в медиатеке и сможет играть онлайн.",
+            message = "Файл будет удалён с устройства. Если трек не сохранён в избранном или плейлистах, он исчезнет из медиатеки.",
             onConfirm = {
                 confirmDelete = false
                 onDeleteDownload()

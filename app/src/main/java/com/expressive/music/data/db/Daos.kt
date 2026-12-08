@@ -127,6 +127,9 @@ interface PlaylistDao {
     @Query("SELECT COUNT(*) FROM playlist_tracks WHERE playlistId = :playlistId")
     suspend fun count(playlistId: Long): Int
 
+    @Query("SELECT COUNT(*) FROM playlist_tracks WHERE trackId = :trackId")
+    suspend fun countRefsForTrack(trackId: String): Int
+
     @Query(
         """
         SELECT s.artworkUri FROM saved_tracks s

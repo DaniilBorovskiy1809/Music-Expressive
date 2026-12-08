@@ -2,6 +2,7 @@ package com.expressive.music.data.repo
 
 import android.content.Context
 import android.net.Uri
+import android.provider.MediaStore
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
@@ -162,10 +163,24 @@ class DownloadRepository(
 
     suspend fun remove(trackId: String) {
         val entity = db.downloads().byId(trackId)
+        val saved = db.savedTracks().byId(trackId)
         workManager.cancelAllWorkByTag(tagFor(trackId))
         workManager.cancelUniqueWork(uniqueName(trackId))
         deleteLocalFile(entity?.localUri)
         db.downloads().delete(trackId)
+
+        // Загрузка автоматически добавляет трек в медиатеку. При удалении
+        // завершённой загрузки убираем и эту запись, если пользователь не
+        // сохранил трек отдельно в избранное или плейлист.
+        if (saved != null && entity?.status == DownloadEntity.STATUS_DONE) {
+            val keep = db.favorites().isFavorite(trackId) ||
+                db.playlists().countRefsForTrack(trackId) > 0
+            if (keep) {
+                db.savedTracks().upsert(saved.copy(isLocal = false))
+            } else {
+                db.savedTracks().delete(trackId)
+            }
+        }
     }
 
     /**
@@ -204,7 +219,26 @@ class DownloadRepository(
                 if (parsed.scheme == "file") {
                     parsed.path?.let { path -> File(path).delete() }
                 } else {
-                    context.contentResolver.delete(parsed, null, null)
+                    val deleted = runCatching {
+                        context.contentResolver.delete(parsed, null, null)
+                    }.getOrDefault(0)
+                    if (deleted == 0) {
+                        // Некоторые прошивки не удаляют запись по content-URI,
+                        // но отдают реальный путь через _data.
+                        runCatching {
+                            context.contentResolver.query(
+                                parsed,
+                                arrayOf(MediaStore.MediaColumns.DATA),
+                                null,
+                                null,
+                                null,
+                            )?.use { cursor ->
+                                if (cursor.moveToFirst()) {
+                                    cursor.getString(0)?.let { path -> File(path).delete() }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
