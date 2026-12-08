@@ -250,6 +250,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { container.downloads.remove(track.id) }
     }
 
+    fun setSleepFade(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setSleepFade(enabled) }
+    }
+
+    fun setSleepShake(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setSleepShake(enabled) }
+    }
+
     fun buildShareText(track: Track): String {
         val base = "${track.displayArtist} — ${track.title}"
         val ytId = track.id.removePrefix("ytmusic:").takeIf { track.id.startsWith("ytmusic:") && it.length == 11 }
