@@ -38,7 +38,9 @@
 **Плеер (Media3 / ExoPlayer)**
 - полноэкранный плеер с обложкой, градиентом и анимациями
 - мини-плеер над нижней навигацией
-- очередь, перемешивание, режимы повтора (все / один), перемотка
+- очередь с поиском, сохранением в плейлист и очисткой; перемешивание, режимы повтора (все / один), перемотка
+- таймер сна с затуханием, режимом «до конца трека», встряхиванием и отсчётом на кнопке
+- вкладка информации о треке: источник, качество потока, загрузка и удаление офлайн-копии
 - фоновое воспроизведение, уведомление, блокировка экрана, аппаратные кнопки
 
 **Тексты песен**
@@ -49,12 +51,14 @@
 
 **Библиотека**
 - альбомы, артисты, плейлисты, избранное (Room)
-- загрузка треков в `Music/Expressive` через MediaStore (офлайн-копии)
+- загрузка треков в `Music/<папка>` через MediaStore (папку можно изменить), очередь и прогресс загрузок
 - обложки скачанного кэшируются локально
+- резервная копия настроек, треков, избранного и плейлистов в ZIP + JSON, ручное и автоматическое сохранение
+- управление источниками поиска, выбор акцентной палитры, светлая/тёмная/системная тема и чёрный фон
 
 ## Стэк
 
-Kotlin · Jetpack Compose (Material 3, тёмная тема) · Navigation Compose · Media3 ExoPlayer/MediaSession ·
+Kotlin · Jetpack Compose (Material 3 Expressive, динамические темы и акценты) · Navigation Compose · Media3 ExoPlayer/MediaSession ·
 Room · WorkManager · DataStore · OkHttp · kotlinx.serialization · Coil.
 
 Минимальная версия — Android 8.0 (API 26), target 35.
@@ -102,6 +106,7 @@ app/src/main/java/com/expressive/music/
 │   └── net/          # HTTP/JSON
 ├── playback/         # PlaybackService, PlayerController, TrackCodec
 ├── download/         # WorkManager-загрузчик в MediaStore
+├── backup/           # резервные копии ZIP + JSON
 ├── di/AppContainer   # ручная DI
 └── ui/               # Compose-экраны: home, search, library, album, playlist, player
 ```
