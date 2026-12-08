@@ -88,9 +88,11 @@ fun TrackActionsMenu(
     onToggleFavorite: (() -> Unit)? = null,
     onAddToPlaylist: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
+    onRemoveFromLibrary: (() -> Unit)? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
     var showInfo by remember { mutableStateOf(false) }
+    var showYandexPicker by remember { mutableStateOf(false) }
     val navigateToAlbum = LocalAlbumNavigation.current
     val albumKey = track.albumKey
     val container = LocalApp.current
@@ -186,6 +188,13 @@ fun TrackActionsMenu(
                     onClick = { expanded = false; onAddToPlaylist() },
                 )
             }
+            if (container?.yandexPlaylists?.isConnected == true) {
+                DropdownMenuItem(
+                    text = { Text("Добавить в плейлист Яндекса") },
+                    leadingIcon = { Icon(Icons.Default.PlaylistAdd, contentDescription = null) },
+                    onClick = { expanded = false; showYandexPicker = true },
+                )
+            }
             if (onDownload != null) {
                 val running = downloadRow?.status == DownloadEntity.STATUS_RUNNING
                 DropdownMenuItem(
@@ -242,6 +251,19 @@ fun TrackActionsMenu(
                     },
                 )
             }
+            if (onRemoveFromLibrary != null) {
+                DropdownMenuItem(
+                    text = { Text("Убрать из медиатеки", color = MaterialTheme.colorScheme.error) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.Delete,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                    },
+                    onClick = { expanded = false; onRemoveFromLibrary() },
+                )
+            }
             if (onDelete != null) {
                 DropdownMenuItem(
                     text = { Text("Удалить", color = MaterialTheme.colorScheme.error) },
@@ -259,6 +281,13 @@ fun TrackActionsMenu(
 
         if (showInfo) {
             TrackInfoDialog(track = track, onDismiss = { showInfo = false })
+        }
+
+        if (showYandexPicker) {
+            YandexPlaylistPickerDialog(
+                track = track,
+                onDismiss = { showYandexPicker = false },
+            )
         }
     }
 }

@@ -62,6 +62,7 @@ import com.expressive.music.data.db.DownloadEntity
 import com.expressive.music.data.model.Album
 import com.expressive.music.data.model.Artist
 import com.expressive.music.data.model.Track
+import com.expressive.music.data.source.YandexRemotePlaylist
 import com.expressive.music.ui.LocalApp
 import com.expressive.music.ui.components.Artwork
 import com.expressive.music.ui.components.ConfirmDialog
@@ -82,6 +83,7 @@ fun LibraryScreen(
     onAlbumClick: (Album) -> Unit,
     onArtistClick: (Artist) -> Unit,
     onPlaylistClick: (Long) -> Unit,
+    onYandexPlaylistClick: (YandexRemotePlaylist) -> Unit,
     onNeedPermission: () -> Unit,
     initialTab: LibraryTab = LibraryTab.TRACKS,
     initialFavorites: Boolean = false,
@@ -96,6 +98,10 @@ fun LibraryScreen(
     var pickedTrack by remember { mutableStateOf<Track?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var pendingDeletePlaylistId by remember { mutableStateOf<Long?>(null) }
+    var pendingRemoveTrack by remember { mutableStateOf<Track?>(null) }
+    var showCreateYandexDialog by remember { mutableStateOf(false) }
+    var pendingDeleteYandex by remember { mutableStateOf<YandexRemotePlaylist?>(null) }
+    var pendingRenameYandex by remember { mutableStateOf<YandexRemotePlaylist?>(null) }
 
     LaunchedEffect(initialTab) { viewModel.setTab(initialTab) }
 
@@ -127,7 +133,11 @@ fun LibraryScreen(
         Spacer(modifier = Modifier.height(10.dp))
 
         when {
-            state.permissionNeeded -> {
+            state.permissionNeeded && state.tab in setOf(
+                LibraryTab.TRACKS,
+                LibraryTab.ALBUMS,
+                LibraryTab.ARTISTS,
+            ) -> {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -200,6 +210,7 @@ fun LibraryScreen(
                         onDownload = { track -> viewModel.download(track) },
                         onFavorite = { track -> viewModel.toggleFavorite(track) },
                         onPickPlaylist = { track -> pickedTrack = track },
+                        onRemoveFromLibrary = { track -> pendingRemoveTrack = track },
                     )
 
                     LibraryTab.ALBUMS -> {
@@ -311,6 +322,66 @@ fun LibraryScreen(
                             onDelete = { viewModel.removeDownload(it) },
                         )
                     }
+
+                    LibraryTab.YANDEX -> {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            SectionHeader(
+                                title = "Плейлисты Яндекса",
+                                actionLabel = if (viewModel.isYandexConnected()) "Новый" else null,
+                                onAction = if (viewModel.isYandexConnected()) {
+                                    { showCreateYandexDialog = true }
+                                } else {
+                                    null
+                                },
+                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TextButton(onClick = { viewModel.refreshYandexPlaylists() }) {
+                                    Text("Обновить")
+                                }
+                                if (!viewModel.isYandexConnected()) {
+                                    Text(
+                                        text = "Войдите в Яндекс Музыку в настройках",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            when {
+                                state.yandexLoading -> Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CircularProgressIndicator()
+                                }
+                                state.yandexError != null -> EmptyState(
+                                    icon = Icons.Default.MusicNote,
+                                    title = "Не удалось загрузить",
+                                    subtitle = state.yandexError ?: "Ошибка Яндекса",
+                                )
+                                state.yandexPlaylists.isEmpty() -> EmptyState(
+                                    icon = Icons.Default.MusicNote,
+                                    title = "Плейлистов Яндекса пока нет",
+                                    subtitle = "Создайте отдельный плейлист — он не смешивается с локальными",
+                                )
+                                else -> LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(bottom = 24.dp),
+                                ) {
+                                    items(state.yandexPlaylists, key = { "ya-${it.key}" }) { playlist ->
+                                        YandexPlaylistCard(
+                                            playlist = playlist,
+                                            onClick = { onYandexPlaylistClick(playlist) },
+                                            onLongClick = { pendingDeleteYandex = playlist },
+                                            onRename = { pendingRenameYandex = playlist },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -351,6 +422,59 @@ fun LibraryScreen(
             onDismiss = { pendingDeletePlaylistId = null },
         )
     }
+
+    pendingRemoveTrack?.let { track ->
+        ConfirmDialog(
+            title = "Убрать трек из медиатеки?",
+            message = "Трек также исчезнет из избранного и локальных плейлистов. " +
+                "Скачанный файл будет удалён, если он есть.",
+            onConfirm = {
+                viewModel.removeFromLibrary(track)
+                pendingRemoveTrack = null
+            },
+            onDismiss = { pendingRemoveTrack = null },
+        )
+    }
+
+    if (showCreateYandexDialog) {
+        YandexNameDialog(
+            title = "Новый плейлист Яндекса",
+            initial = "",
+            confirmLabel = "Создать",
+            onConfirm = { name ->
+                viewModel.createYandexPlaylist(name) { created ->
+                    showCreateYandexDialog = false
+                    onYandexPlaylistClick(created)
+                }
+            },
+            onDismiss = { showCreateYandexDialog = false },
+        )
+    }
+
+    pendingRenameYandex?.let { playlist ->
+        YandexNameDialog(
+            title = "Переименовать плейлист",
+            initial = playlist.title,
+            confirmLabel = "Сохранить",
+            onConfirm = { name ->
+                viewModel.renameYandexPlaylist(playlist, name)
+                pendingRenameYandex = null
+            },
+            onDismiss = { pendingRenameYandex = null },
+        )
+    }
+
+    pendingDeleteYandex?.let { playlist ->
+        ConfirmDialog(
+            title = "Удалить плейлист Яндекса?",
+            message = "«${playlist.title}» будет удалён из аккаунта Яндекс Музыки.",
+            onConfirm = {
+                viewModel.deleteYandexPlaylist(playlist)
+                pendingDeleteYandex = null
+            },
+            onDismiss = { pendingDeleteYandex = null },
+        )
+    }
 }
 
 @Composable
@@ -364,6 +488,7 @@ private fun TracksTab(
     onDownload: (Track) -> Unit,
     onFavorite: (Track) -> Unit,
     onPickPlaylist: (Track) -> Unit,
+    onRemoveFromLibrary: (Track) -> Unit,
 ) {
     var onlyFavorites by remember(initialFavorites) { mutableStateOf(initialFavorites) }
     val shown = if (onlyFavorites) tracks.filter { it.id in favoriteIds } else tracks
@@ -428,6 +553,14 @@ private fun TracksTab(
                                 onDownload = if (track.isLocal) null else ({ onDownload(track) }),
                                 onToggleFavorite = { onFavorite(track) },
                                 onAddToPlaylist = { onPickPlaylist(track) },
+                                onRemoveFromLibrary = if (
+                                    track.id.startsWith("local:") ||
+                                    track.id.startsWith("folder:")
+                                ) {
+                                    null
+                                } else {
+                                    { onRemoveFromLibrary(track) }
+                                },
                             )
                         }
                     },
@@ -678,6 +811,112 @@ private fun CreatePlaylistDialog(onCreate: (String) -> Unit, onDismiss: () -> Un
                 shape = CircleShape,
             ) {
                 Text("Создать")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        },
+    )
+}
+
+@Composable
+private fun YandexPlaylistCard(
+    playlist: YandexRemotePlaylist,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onRename: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 5.dp)
+            .clip(RoundedCornerShape(ExpressiveCorners.LargeIncreased))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(58.dp)
+                .clip(RoundedCornerShape(ExpressiveCorners.Medium))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (playlist.artworkUri.isNullOrBlank()) {
+                Icon(
+                    imageVector = Icons.Default.MusicNote,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            } else {
+                AsyncImage(
+                    model = playlist.artworkUri,
+                    contentDescription = playlist.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = playlist.title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "${playlist.trackCount} трек(ов) · Яндекс",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        TextButton(onClick = onRename) { Text("Имя") }
+        TextButton(onClick = onLongClick) {
+            Text("Удалить", color = MaterialTheme.colorScheme.error)
+        }
+    }
+}
+
+@Composable
+private fun YandexNameDialog(
+    title: String,
+    initial: String,
+    confirmLabel: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var name by remember(initial) { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(ExpressiveCorners.ExtraLarge),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text("Название") },
+                singleLine = true,
+                shape = RoundedCornerShape(ExpressiveCorners.Medium),
+            )
+        },
+        confirmButton = {
+            Button(
+                enabled = name.isNotBlank(),
+                onClick = { onConfirm(name.trim()) },
+                shape = CircleShape,
+            ) {
+                Text(confirmLabel)
             }
         },
         dismissButton = {

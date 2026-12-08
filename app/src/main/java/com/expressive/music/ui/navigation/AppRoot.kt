@@ -48,6 +48,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.expressive.music.data.model.Track
 import com.expressive.music.data.source.StreamQuality
+import com.expressive.music.data.source.YandexRemotePlaylist
 import com.expressive.music.ui.LocalAlbumNavigation
 import com.expressive.music.ui.LocalApp
 import com.expressive.music.ui.album.AlbumScreen
@@ -62,6 +63,7 @@ import com.expressive.music.ui.playlist.PlaylistScreen
 import com.expressive.music.ui.search.SearchScreen
 import com.expressive.music.ui.settings.SettingsScreen
 import com.expressive.music.ui.theme.ExpressiveMotion
+import com.expressive.music.ui.yandex.YandexPlaylistScreen
 import com.expressive.music.util.decodeArg
 import com.expressive.music.util.encodeArg
 import kotlinx.coroutines.flow.emptyFlow
@@ -76,6 +78,7 @@ object Routes {
     const val ALBUM = "album/{albumKey}"
     const val ARTIST = "artist/{artistName}"
     const val PLAYLIST = "playlist/{playlistId}"
+    const val YANDEX_PLAYLIST = "yandexPlaylist/{uid}/{kind}?title={title}"
     const val PLAYER = "player"
 
     fun library(tabIndex: Int = 0, favorites: Boolean = false) =
@@ -83,6 +86,8 @@ object Routes {
     fun album(albumKey: String) = "album/${encodeArg(albumKey)}"
     fun artist(artistName: String) = "artist/${encodeArg(artistName)}"
     fun playlist(id: Long) = "playlist/$id"
+    fun yandexPlaylist(playlist: YandexRemotePlaylist) =
+        "yandexPlaylist/${playlist.uid}/${playlist.kind}?title=${encodeArg(playlist.title)}"
 }
 
 private val TopLevelRoutes = setOf(Routes.HOME, Routes.SEARCH, Routes.LIBRARY, Routes.SETTINGS)
@@ -106,6 +111,11 @@ fun AppRoot(
     LaunchedEffect(Unit) {
         val current = container ?: return@LaunchedEffect
         runCatching { current.preferences.disabledSources.first() }
+        runCatching { current.preferences.deezerArl.first() }
+        runCatching { current.preferences.vkToken.first() }
+        runCatching { current.preferences.localFolders.first() }
+        runCatching { current.preferences.yandexToken.first() }
+        runCatching { current.preferences.showLocalDeviceMusic.first() }
         runCatching {
             if (current.preferences.autoBackup.first()) {
                 current.backups.autoBackupIfDue()
@@ -290,6 +300,9 @@ fun AppRoot(
                     onAlbumClick = { album -> navController.navigate(Routes.album(album.key)) },
                     onArtistClick = { artist -> navController.navigate(Routes.artist(artist.name)) },
                     onPlaylistClick = { id -> navController.navigate(Routes.playlist(id)) },
+                    onYandexPlaylistClick = { playlist ->
+                        navController.navigate(Routes.yandexPlaylist(playlist))
+                    },
                     onNeedPermission = onRequestPermissions,
                     initialTab = LibraryTab.entries.getOrElse(tabIndex) { LibraryTab.TRACKS },
                     initialFavorites = favorites,
@@ -324,6 +337,25 @@ fun AppRoot(
             ) { entry ->
                 PlaylistScreen(
                     playlistId = entry.arguments?.getLong("playlistId") ?: -1L,
+                    onBack = { navController.popBackStack() },
+                )
+            }
+
+            composable(
+                route = Routes.YANDEX_PLAYLIST,
+                arguments = listOf(
+                    navArgument("uid") { type = NavType.LongType },
+                    navArgument("kind") { type = NavType.IntType },
+                    navArgument("title") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                ),
+            ) { entry ->
+                YandexPlaylistScreen(
+                    uid = entry.arguments?.getLong("uid") ?: 0L,
+                    kind = entry.arguments?.getInt("kind") ?: 0,
+                    title = decodeArg(entry.arguments?.getString("title").orEmpty()),
                     onBack = { navController.popBackStack() },
                 )
             }

@@ -1,6 +1,5 @@
 package com.expressive.music.ui.settings
 
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -39,6 +38,7 @@ import androidx.compose.material.icons.filled.FolderOff
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Refresh
@@ -71,7 +71,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -108,12 +107,17 @@ fun SettingsScreen(
     var showYandexTokenDialog by remember { mutableStateOf(false) }
     var yandexTokenInput by remember { mutableStateOf("") }
     var showYandexDeviceDialog by remember { mutableStateOf(false) }
+    var showDeezerLogin by remember { mutableStateOf(false) }
+    var showDeezerTokenDialog by remember { mutableStateOf(false) }
+    var deezerTokenInput by remember { mutableStateOf("") }
+    var showVkLogin by remember { mutableStateOf(false) }
+    var showVkTokenDialog by remember { mutableStateOf(false) }
+    var vkTokenInput by remember { mutableStateOf("") }
     var showDownloadQueue by remember { mutableStateOf(false) }
     var showDownloadFolderDialog by remember { mutableStateOf(false) }
     var downloadFolderInput by remember(state.downloadFolder) { mutableStateOf(state.downloadFolder) }
     var settingsQuery by remember { mutableStateOf("") }
     var showSettingsHints by remember { mutableStateOf(false) }
-    val context = LocalContext.current
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip"),
@@ -121,11 +125,26 @@ fun SettingsScreen(
     val importBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri -> if (uri != null) viewModel.importBackup(uri) }
+    val folderPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { uri -> if (uri != null) viewModel.addLocalFolder(uri) }
 
     androidx.compose.runtime.LaunchedEffect(state.yandexToken) {
         if (state.yandexToken.isNotBlank()) {
             showYandexDeviceDialog = false
             showYandexTokenDialog = false
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(state.deezerArl) {
+        if (state.deezerArl.isNotBlank()) {
+            showDeezerLogin = false
+            showDeezerTokenDialog = false
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(state.vkToken) {
+        if (state.vkToken.isNotBlank()) {
+            showVkLogin = false
+            showVkTokenDialog = false
         }
     }
 
@@ -370,7 +389,7 @@ fun SettingsScreen(
             }
 
             // Section 1: Playback & Network
-            if (matchesSection("воспроизведение", "сеть", "офлайн", "локальные", "файлы")) {
+            if (matchesSection("воспроизведение", "сеть", "офлайн", "локальные", "файлы", "папк")) {
             item {
                 SectionTitle("Воспроизведение и сеть")
                 Spacer(modifier = Modifier.height(8.dp))
@@ -395,12 +414,49 @@ fun SettingsScreen(
                         checked = state.showLocalDeviceMusic,
                         onCheckedChange = viewModel::setShowLocalDeviceMusic,
                     )
+                    DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
+                    ActionSettingRow(
+                        icon = Icons.Default.Folder,
+                        title = "Добавить папку с музыкой",
+                        subtitle = if (state.localFolders.isEmpty()) {
+                            "Рекурсивный индекс папок через SAF"
+                        } else {
+                            "${state.localFolders.size} папк(и) · треки группируются по артистам и альбомам"
+                        },
+                        onClick = { folderPickerLauncher.launch(null) },
+                    )
+                    state.localFolders.forEach { folder ->
+                        DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Folder,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = folder.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                            )
+                            TextButton(onClick = { viewModel.removeLocalFolder(folder.uri) }) {
+                                Text("Убрать", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
                 }
             }
             }
 
             // Section 1.5: Streaming quality & Yandex Music
-            if (matchesSection("качество", "источники", "яндекс", "yandex", "стриминг", "поиск")) {
+            if (matchesSection("качество", "источники", "яндекс", "yandex", "deezer", "vk", "вк", "стриминг", "поиск")) {
             item {
                 SectionTitle("Качество и источники")
                 Spacer(modifier = Modifier.height(8.dp))
@@ -418,7 +474,7 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Применяется к TIDAL/Monochrome и Яндекс Музыке",
+                            text = "Применяется к TIDAL/Monochrome, Яндекс Музыке и Deezer",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -547,6 +603,102 @@ fun SettingsScreen(
                     }
 
                     DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SettingIconBadge(icon = Icons.Default.MusicNote)
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Deezer",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = if (state.deezerArl.isBlank()) {
+                                    "Не подключено · поиск доступен без входа"
+                                } else {
+                                    "Подключено · полные треки"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(onClick = { showDeezerLogin = true }) {
+                            Text("Войти")
+                        }
+                    }
+                    ActionSettingRow(
+                        icon = Icons.Default.Download,
+                        title = "Вставить ARL-cookie",
+                        subtitle = "Резервный вход, если WebView не поймал cookie",
+                        onClick = {
+                            deezerTokenInput = state.deezerArl
+                            showDeezerTokenDialog = true
+                        },
+                    )
+                    if (state.deezerArl.isNotBlank()) {
+                        DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
+                        ActionSettingRow(
+                            icon = Icons.Default.Close,
+                            title = "Отключить Deezer",
+                            subtitle = "Удалить сохранённый ARL",
+                            onClick = viewModel::clearDeezerArl,
+                        )
+                    }
+
+                    DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SettingIconBadge(icon = Icons.Default.Person)
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "VK Музыка",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = if (state.vkToken.isBlank()) {
+                                    "Не подключено · VK требует access_token"
+                                } else {
+                                    "Подключено · поиск и прослушивание"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(onClick = { showVkLogin = true }) {
+                            Text("Войти")
+                        }
+                    }
+                    ActionSettingRow(
+                        icon = Icons.Default.Download,
+                        title = "Вставить VK-токен",
+                        subtitle = "access_token из OAuth или другого клиента",
+                        onClick = {
+                            vkTokenInput = state.vkToken
+                            showVkTokenDialog = true
+                        },
+                    )
+                    if (state.vkToken.isNotBlank()) {
+                        DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
+                        ActionSettingRow(
+                            icon = Icons.Default.Close,
+                            title = "Отключить VK Музыку",
+                            subtitle = "Удалить сохранённый токен",
+                            onClick = viewModel::clearVkToken,
+                        )
+                    }
+
+                    DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
                             text = "Источники для мультипоиска",
@@ -640,7 +792,7 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Для Яндекс Музыки и TIDAL/Monochrome",
+                            text = "Для Яндекс Музыки, Deezer и TIDAL/Monochrome",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1163,6 +1315,54 @@ fun SettingsScreen(
         )
     }
 
+    if (showDeezerLogin) {
+        DeezerLoginDialog(
+            onArl = { arl ->
+                viewModel.setDeezerArl(arl)
+                showDeezerLogin = false
+            },
+            onDismiss = { showDeezerLogin = false },
+        )
+    }
+
+    if (showDeezerTokenDialog) {
+        TokenInputDialog(
+            title = "ARL-cookie Deezer",
+            label = "arl",
+            value = deezerTokenInput,
+            onValueChange = { deezerTokenInput = it },
+            onConfirm = {
+                viewModel.setDeezerArl(deezerTokenInput)
+                showDeezerTokenDialog = false
+            },
+            onDismiss = { showDeezerTokenDialog = false },
+        )
+    }
+
+    if (showVkLogin) {
+        VkLoginDialog(
+            onToken = { token ->
+                viewModel.setVkToken(token)
+                showVkLogin = false
+            },
+            onDismiss = { showVkLogin = false },
+        )
+    }
+
+    if (showVkTokenDialog) {
+        TokenInputDialog(
+            title = "Токен VK Музыки",
+            label = "access_token",
+            value = vkTokenInput,
+            onValueChange = { vkTokenInput = it },
+            onConfirm = {
+                viewModel.setVkToken(vkTokenInput)
+                showVkTokenDialog = false
+            },
+            onDismiss = { showVkTokenDialog = false },
+        )
+    }
+
     if (showDownloadQueue) {
         DownloadQueueDialog(
             downloads = state.downloads,
@@ -1632,6 +1832,41 @@ private fun SectionTitle(text: String) {
         fontWeight = FontWeight.ExtraBold,
         color = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.padding(horizontal = 4.dp),
+    )
+}
+
+@Composable
+private fun TokenInputDialog(
+    title: String,
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(ExpressiveCorners.ExtraLarge),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = value,
+                onValueChange = onValueChange,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text(label) },
+                shape = RoundedCornerShape(ExpressiveCorners.Medium),
+            )
+        },
+        confirmButton = {
+            Button(onClick = onConfirm, enabled = value.isNotBlank()) {
+                Text("Сохранить")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        },
     )
 }
 

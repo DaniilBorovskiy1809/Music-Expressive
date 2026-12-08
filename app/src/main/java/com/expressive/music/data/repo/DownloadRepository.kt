@@ -161,7 +161,7 @@ class DownloadRepository(
             .forEach { retry(it.trackId) }
     }
 
-    suspend fun remove(trackId: String) {
+    suspend fun remove(trackId: String, removeFromLibrary: Boolean = false) {
         val entity = db.downloads().byId(trackId)
         val saved = db.savedTracks().byId(trackId)
         workManager.cancelAllWorkByTag(tagFor(trackId))
@@ -171,13 +171,18 @@ class DownloadRepository(
 
         // Загрузка автоматически добавляет трек в медиатеку. При удалении
         // завершённой загрузки убираем и эту запись, если пользователь не
-        // сохранил трек отдельно в избранное или плейлист.
-        if (saved != null && entity?.status == DownloadEntity.STATUS_DONE) {
-            val keep = db.favorites().isFavorite(trackId) ||
-                db.playlists().countRefsForTrack(trackId) > 0
+        // сохранил трек отдельно в избранное или плейлист. Явное удаление из
+        // медиатеки (removeFromLibrary = true) не оставляет запись нигде.
+        if (saved != null && (entity?.status == DownloadEntity.STATUS_DONE || removeFromLibrary)) {
+            val keep = !removeFromLibrary && (
+                db.favorites().isFavorite(trackId) ||
+                    db.playlists().countRefsForTrack(trackId) > 0
+                )
             if (keep) {
                 db.savedTracks().upsert(saved.copy(isLocal = false))
             } else {
+                db.favorites().remove(trackId)
+                db.playlists().removeAllRefsForTrack(trackId)
                 db.savedTracks().delete(trackId)
             }
         }

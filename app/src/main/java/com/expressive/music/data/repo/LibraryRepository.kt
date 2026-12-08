@@ -12,9 +12,11 @@ import com.expressive.music.data.model.Playlist
 import com.expressive.music.data.model.Track
 import com.expressive.music.data.repo.Mappers.toDomain
 import com.expressive.music.data.repo.Mappers.toEntity
+import com.expressive.music.data.source.DeezerSource
 import com.expressive.music.data.source.LocalSource
 import com.expressive.music.data.source.MonochromeTidalSource
 import com.expressive.music.data.source.NewPipeBridge
+import com.expressive.music.data.source.VkMusicSource
 import com.expressive.music.data.source.YandexMusicSource
 import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -104,12 +106,26 @@ class LibraryRepository(
 
     /** Восстанавливает ленивую ссылку источника, если локальный файл пропал. */
     private fun fallbackPlaybackUri(track: Track): String? = when {
+        track.playbackUri.startsWith(VkMusicSource.PREFIX) ||
+            track.playbackUri.startsWith(DeezerSource.PREFIX) -> track.playbackUri
         track.id.startsWith("ytmusic:") ->
             NewPipeBridge.PREFIX_YTMUSIC + track.id.removePrefix("ytmusic:")
         track.id.startsWith("monochrome:") ->
             MonochromeTidalSource.PREFIX + track.id.removePrefix("monochrome:")
         track.id.startsWith("yandex:") ->
             YandexMusicSource.PREFIX + track.id.removePrefix("yandex:")
+        track.id.startsWith("deezer:") ->
+            DeezerSource.PREFIX + track.id.removePrefix("deezer:")
+        track.id.startsWith("vk:") -> {
+            val raw = track.id.removePrefix("vk:")
+            val owner = raw.substringBefore('_')
+            val trackId = raw.substringAfter('_', "").substringBefore('_')
+            if (owner.isNotBlank() && trackId.isNotBlank()) {
+                VkMusicSource.PREFIX + "$owner/$trackId"
+            } else {
+                null
+            }
+        }
         track.id.startsWith("sc:") ->
             NewPipeBridge.PREFIX_SOUNDCLOUD + "id:" + track.id.removePrefix("sc:")
         else -> null
@@ -208,6 +224,16 @@ class LibraryRepository(
 
     suspend fun removeTrackFromPlaylist(playlistId: Long, trackId: String) =
         db.playlists().removeTrack(playlistId, trackId)
+
+    /**
+     * Явное удаление трека из медиатеки по просьбе пользователя.
+     * Убирает сохранённую карточку, избранное и ссылки во всех плейлистах.
+     */
+    suspend fun removeFromLibrary(trackId: String) {
+        db.favorites().remove(trackId)
+        db.playlists().removeAllRefsForTrack(trackId)
+        db.savedTracks().delete(trackId)
+    }
 
     suspend fun playlistOnce(id: Long): Playlist? {
         val entity = db.playlists().byId(id) ?: return null

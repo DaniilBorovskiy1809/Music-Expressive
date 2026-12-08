@@ -9,8 +9,10 @@ import com.expressive.music.data.repo.DownloadRepository
 import com.expressive.music.data.repo.LibraryRepository
 import com.expressive.music.data.repo.PreferencesRepository
 import com.expressive.music.data.repo.SearchHistoryRepository
+import com.expressive.music.data.repo.YandexPlaylistRepository
 import com.expressive.music.data.source.ArchiveSource
 import com.expressive.music.data.source.AudiusSource
+import com.expressive.music.data.source.DeezerSource
 import com.expressive.music.data.source.FeedSource
 import com.expressive.music.data.source.ITunesSource
 import com.expressive.music.data.source.LocalSource
@@ -18,6 +20,7 @@ import com.expressive.music.data.source.MonochromeTidalSource
 import com.expressive.music.data.source.MusicSource
 import com.expressive.music.data.source.SoundCloudSource
 import com.expressive.music.data.source.SourceRegistry
+import com.expressive.music.data.source.VkMusicSource
 import com.expressive.music.data.source.WebPageSource
 import com.expressive.music.data.source.YandexMusicSource
 import com.expressive.music.data.source.YouTubeMusicSource
@@ -35,11 +38,21 @@ class AppContainer(context: Context) {
 
     val preferences: PreferencesRepository = PreferencesRepository(appContext)
 
-    val localSource: LocalSource = LocalSource(appContext) { preferences.showLocalDeviceMusicCached }
+    val localSource: LocalSource = LocalSource(
+        context = appContext,
+        isEnabled = { preferences.showLocalDeviceMusicCached },
+        folderUris = { preferences.localFoldersCached },
+    )
 
     val ytMusicSource: YouTubeMusicSource = YouTubeMusicSource()
 
     val yandexMusicSource: YandexMusicSource = YandexMusicSource()
+
+    val yandexPlaylists: YandexPlaylistRepository = YandexPlaylistRepository(yandexMusicSource)
+
+    val deezerSource: DeezerSource = DeezerSource()
+
+    val vkMusicSource: VkMusicSource = VkMusicSource()
 
     val itunesSource: ITunesSource = ITunesSource()
 
@@ -48,6 +61,8 @@ class AppContainer(context: Context) {
     val sources: List<MusicSource> = listOf(
         MonochromeTidalSource(),
         yandexMusicSource,
+        deezerSource,
+        vkMusicSource,
         ytMusicSource,
         SoundCloudSource(),
         AudiusSource(),

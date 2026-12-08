@@ -4,8 +4,11 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -96,6 +99,40 @@ object Http {
             if (!response.isSuccessful) throw IOException("HTTP ${response.code} для $url")
             val body = response.body ?: throw IOException("Пустой ответ от $url")
             return body.string()
+        }
+    }
+
+    /** POST с повторяющимися полями формы (например, `track-ids` у Яндекс Музыки). */
+    suspend fun postForm(
+        url: String,
+        fields: List<Pair<String, String>>,
+        headers: Map<String, String> = emptyMap(),
+    ): Pair<Int, String> {
+        val form = FormBody.Builder().apply {
+            fields.forEach { (key, value) -> add(key, value) }
+        }.build()
+        val request = Request.Builder()
+            .url(url)
+            .post(form)
+            .apply { headers.forEach { (key, value) -> header(key, value) } }
+            .build()
+        newCall(request).use { response ->
+            return response.code to response.body?.string().orEmpty()
+        }
+    }
+
+    suspend fun postJson(
+        url: String,
+        jsonBody: String,
+        headers: Map<String, String> = emptyMap(),
+    ): Pair<Int, String> {
+        val request = Request.Builder()
+            .url(url)
+            .post(jsonBody.toRequestBody("application/json".toMediaType()))
+            .apply { headers.forEach { (key, value) -> header(key, value) } }
+            .build()
+        newCall(request).use { response ->
+            return response.code to response.body?.string().orEmpty()
         }
     }
 

@@ -26,7 +26,9 @@ enum class StreamQuality(
 
         /** У источника есть несколько вариантов качества, которые можно выбрать при скачивании. */
         fun supportsDownloadChoice(sourceId: String): Boolean =
-            sourceId == YandexMusicSource.SOURCE_ID || sourceId == "monochrome"
+            sourceId == YandexMusicSource.SOURCE_ID ||
+                sourceId == DeezerSource.SOURCE_ID ||
+                sourceId == "monochrome"
     }
 }
 

@@ -5,7 +5,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.expressive.music.BuildConfig
 import com.expressive.music.MusicApp
+import android.content.Intent
 import android.net.Uri
+import androidx.documentfile.provider.DocumentFile
 import com.expressive.music.data.db.DownloadEntity
 import com.expressive.music.data.repo.AccentPalette
 import com.expressive.music.data.repo.ListeningStats
@@ -34,6 +36,11 @@ data class SourceSetting(
     val id: String,
     val title: String,
     val enabled: Boolean,
+)
+
+data class LocalFolderInfo(
+    val uri: String,
+    val name: String,
 )
 
 data class SettingsUiState(
@@ -78,6 +85,9 @@ data class SettingsUiState(
     val yandexError: String? = null,
     val yandexDeviceCode: YandexDeviceCode? = null,
     val yandexAuthPending: Boolean = false,
+    val deezerArl: String = "",
+    val vkToken: String = "",
+    val localFolders: List<LocalFolderInfo> = emptyList(),
 )
 
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
@@ -177,6 +187,34 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 val normalized = token.orEmpty()
                 _state.value = _state.value.copy(yandexToken = normalized)
                 refreshYandexStatus(normalized)
+            }
+        }
+        viewModelScope.launch {
+            container.preferences.deezerArl.collect { arl ->
+                _state.value = _state.value.copy(deezerArl = arl.orEmpty())
+            }
+        }
+        viewModelScope.launch {
+            container.preferences.vkToken.collect { token ->
+                _state.value = _state.value.copy(vkToken = token.orEmpty())
+            }
+        }
+        viewModelScope.launch {
+            container.preferences.localFolders.collect { uris ->
+                val folders = uris.map { value ->
+                    LocalFolderInfo(
+                        uri = value,
+                        name = runCatching {
+                            DocumentFile.fromTreeUri(
+                                getApplication<Application>(),
+                                Uri.parse(value),
+                            )?.name
+                        }.getOrNull()?.takeIf { it.isNotBlank() }
+                            ?: Uri.parse(value).lastPathSegment?.substringAfterLast(':')
+                            ?: "Папка",
+                    )
+                }
+                _state.value = _state.value.copy(localFolders = folders)
             }
         }
         viewModelScope.launch {
@@ -392,6 +430,58 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun clearYandexToken() = setYandexToken("")
+
+    fun setDeezerArl(arl: String) {
+        viewModelScope.launch {
+            container.preferences.setDeezerArl(arl)
+            _state.value = _state.value.copy(
+                statusMessage = if (arl.isBlank()) "Deezer отключён" else "Deezer подключён",
+            )
+        }
+    }
+
+    fun clearDeezerArl() = setDeezerArl("")
+
+    fun setVkToken(token: String) {
+        viewModelScope.launch {
+            container.preferences.setVkToken(token)
+            _state.value = _state.value.copy(
+                statusMessage = if (token.isBlank()) "VK Музыка отключена" else "VK Музыка подключена",
+            )
+        }
+    }
+
+    fun clearVkToken() = setVkToken("")
+
+    fun addLocalFolder(uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                getApplication<Application>().contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+            val next = container.preferences.localFoldersOnce() + uri.toString()
+            container.preferences.setLocalFolders(next)
+            container.localSource.invalidateFolders()
+            _state.value = _state.value.copy(statusMessage = "Папка добавлена в медиатеку")
+        }
+    }
+
+    fun removeLocalFolder(uri: String) {
+        viewModelScope.launch {
+            runCatching {
+                getApplication<Application>().contentResolver.releasePersistableUriPermission(
+                    Uri.parse(uri),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+            val next = container.preferences.localFoldersOnce() - uri
+            container.preferences.setLocalFolders(next)
+            container.localSource.invalidateFolders()
+            _state.value = _state.value.copy(statusMessage = "Папка убрана из медиатеки")
+        }
+    }
 
     fun dismissYandexError() {
         _state.value = _state.value.copy(yandexError = null)

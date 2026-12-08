@@ -3,6 +3,7 @@ package com.expressive.music.data.source
 import com.expressive.music.data.model.Album
 import com.expressive.music.data.model.Artist
 import com.expressive.music.data.model.Track
+import com.expressive.music.data.model.TrackKeys
 import com.expressive.music.data.net.Http
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -28,8 +29,23 @@ data class YandexAccountStatus(
     val authenticated: Boolean,
     val login: String? = null,
     val hasPlus: Boolean? = null,
+    val uid: Long? = null,
     val error: String? = null,
 )
+
+/** Плейлист Яндекс Музыки, который хранится на сервере и не смешивается с локальными. */
+data class YandexRemotePlaylist(
+    val uid: Long,
+    val kind: Int,
+    val title: String,
+    val trackCount: Int,
+    val artworkUri: String? = null,
+    val visibility: String? = null,
+    val revision: Int = 1,
+    val ownerName: String? = null,
+) {
+    val key: String get() = "$uid:$kind"
+}
 
 data class YandexDeviceCode(
     val deviceCode: String,
@@ -58,6 +74,9 @@ object YandexSession {
 
     @Volatile
     var hasPlus: Boolean? = null
+
+    @Volatile
+    var uid: Long? = null
 }
 
 /**
@@ -406,10 +425,12 @@ class YandexMusicSource : MusicSource {
                 val hasPlus = plus?.bool("hasPlus")
                 YandexSession.login = account?.str("login")
                 YandexSession.hasPlus = hasPlus
+                YandexSession.uid = account?.longVal("uid")
                 YandexAccountStatus(
                     authenticated = true,
                     login = account?.str("login"),
                     hasPlus = hasPlus,
+                    uid = account?.longVal("uid"),
                 )
             },
             onFailure = { error ->
@@ -428,6 +449,255 @@ class YandexMusicSource : MusicSource {
             },
         )
     }
+
+    // ------------------------------------------------------- плейлисты Яндекс
+
+    private suspend fun requireUid(token: String): Long {
+        YandexSession.uid?.let { return it }
+        val status = accountStatusInternal(token)
+        return status.uid ?: YandexSession.uid
+            ?: throw IllegalStateException("Не удалось определить профиль Яндекс Музыки")
+    }
+
+    private fun parseRemotePlaylist(item: JsonObject, fallbackOwner: Long?): YandexRemotePlaylist? {
+        val kind = item.intVal("kind") ?: item.str("kind")?.toIntOrNull() ?: return null
+        val owner = item["owner"] as? JsonObject
+        val uid = owner?.longVal("uid") ?: fallbackOwner ?: YandexSession.uid ?: return null
+        val title = item.str("title")?.takeIf { it.isNotBlank() } ?: return null
+        val cover = (item["cover"] as? JsonObject)?.str("uri")
+            ?.replace("%%", "600x600")
+            ?.let { if (it.startsWith("http")) it else "https://$it" }
+        val tracksCount = item.intVal("trackCount")
+            ?: (item["tracks"] as? JsonArray)?.size
+            ?: 0
+        return YandexRemotePlaylist(
+            uid = uid,
+            kind = kind,
+            title = title,
+            trackCount = tracksCount,
+            artworkUri = cover,
+            visibility = item.str("visibility"),
+            revision = item.intVal("revision") ?: 1,
+            ownerName = owner?.str("name"),
+        )
+    }
+
+    suspend fun remotePlaylistsInternal(): List<YandexRemotePlaylist> =
+        withContext(Dispatchers.IO) {
+            val token = YandexSession.token?.takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("Войдите в Яндекс Музыку")
+            val uid = requireUid(token)
+            val body = Http.bodyString("$BASE/users/$uid/playlists/list", baseHeaders(token))
+            val result = resultOf(body) as? JsonArray ?: return@withContext emptyList()
+            result.filterIsInstance<JsonObject>()
+                .mapNotNull { parseRemotePlaylist(it, uid) }
+                .filter { it.ownerName != null || it.revision >= 0 }
+        }
+
+    private suspend fun fetchRemotePlaylist(
+        uid: Long,
+        kind: Int,
+        token: String,
+    ): Pair<YandexRemotePlaylist, JsonArray>? = withContext(Dispatchers.IO) {
+        val body = Http.bodyString("$BASE/users/$uid/playlists/$kind", baseHeaders(token))
+        val result = resultOf(body) as? JsonObject ?: return@withContext null
+        val playlist = parseRemotePlaylist(result, uid) ?: return@withContext null
+        val tracks = result["tracks"] as? JsonArray ?: JsonArray(emptyList())
+        playlist to tracks
+    }
+
+    suspend fun remotePlaylistTracksInternal(
+        uid: Long,
+        kind: Int,
+    ): List<Track> = withContext(Dispatchers.IO) {
+        val token = YandexSession.token?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("Войдите в Яндекс Музыку")
+        val (_, shortTracks) = fetchRemotePlaylist(uid, kind, token)
+            ?: throw IllegalStateException("Не удалось загрузить плейлист Яндекса")
+
+        val shorts = shortTracks.filterIsInstance<JsonObject>()
+        val inlineTracks = LinkedHashMap<String, Track>()
+        val pending = ArrayList<String>()
+        for (item in shorts) {
+            val id = item.str("id") ?: continue
+            val album = item.str("album_id") ?: item.str("albumId")
+            val key = if (album.isNullOrBlank()) id else "$id:$album"
+            val parsed = if (item.str("title") != null) parseTrack(item) else null
+            if (parsed != null) inlineTracks[key] = parsed else pending += key
+        }
+        val fetched = fetchTracksBatch(pending, token)
+        return@withContext shorts.mapNotNull { item ->
+            val id = item.str("id") ?: return@mapNotNull null
+            val album = item.str("album_id") ?: item.str("albumId")
+            val key = if (album.isNullOrBlank()) id else "$id:$album"
+            inlineTracks[key] ?: fetched[key] ?: fetched[id] ?: Track(
+                id = "yandex:$key",
+                title = "Яндекс Музыка · трек $id",
+                artist = "",
+                playbackUri = PREFIX + key,
+                sourceId = SOURCE_ID,
+                sourceName = SOURCE_TITLE,
+            )
+        }
+    }
+
+    /** Загружает полные треки пачками через POST /tracks (track-ids). */
+    private suspend fun fetchTracksBatch(
+        ids: List<String>,
+        token: String,
+    ): Map<String, Track> {
+        if (ids.isEmpty()) return emptyMap()
+        val result = LinkedHashMap<String, Track>()
+        for (chunk in ids.distinct().chunked(50)) {
+            val fields = chunk.map { "track-ids" to it } + listOf("with-positions" to "false")
+            val (code, body) = runCatching {
+                Http.postForm("$BASE/tracks", fields, baseHeaders(token))
+            }.getOrNull() ?: continue
+            if (code !in 200..299) continue
+            val array = resultOf(body) as? JsonArray ?: continue
+            for (item in array.filterIsInstance<JsonObject>()) {
+                val parsed = parseTrack(item) ?: continue
+                result[parsed.id.removePrefix("yandex:")] = parsed
+            }
+        }
+        if (result.isNotEmpty()) return result
+        // Резерв: поштучно, но не больше 150 треков, чтобы не завалить сеть.
+        for (id in ids.distinct().take(150)) {
+            val body = runCatching { Http.bodyString("$BASE/tracks/$id", baseHeaders(token)) }
+                .getOrNull() ?: continue
+            val array = resultOf(body) as? JsonArray ?: continue
+            val item = array.filterIsInstance<JsonObject>().firstOrNull() ?: continue
+            parseTrack(item)?.let { result[id] = it }
+        }
+        return result
+    }
+
+    private suspend fun resolveRemoteTrackId(track: Track, token: String): Pair<String, String>? {
+        if (track.id.startsWith("yandex:")) {
+            val key = track.id.removePrefix("yandex:")
+            val trackId = key.substringBefore(':').trim()
+            val albumFromKey = key.substringAfter(':', "").trim()
+            val albumId = albumFromKey.ifBlank {
+                track.albumKey?.removePrefix("yandex|")?.takeIf { it.isNotBlank() }.orEmpty()
+            }
+            if (trackId.isNotBlank() && albumId.isNotBlank()) return trackId to albumId
+        }
+        val query = listOf(track.artist, track.title).filter { it.isNotBlank() }.joinToString(" ")
+        if (query.isBlank()) return null
+        val found = searchBundle(query).tracks
+            .firstOrNull { candidate ->
+                TrackKeys.normalize(candidate.title) == TrackKeys.normalize(track.title) &&
+                    (track.artist.isBlank() ||
+                        TrackKeys.normalize(candidate.artist).contains(TrackKeys.normalize(track.artist)))
+            }
+            ?: searchBundle(query).tracks.firstOrNull()
+            ?: return null
+        val key = found.id.removePrefix("yandex:")
+        val trackId = key.substringBefore(':').trim()
+        val albumId = key.substringAfter(':', "").trim().ifBlank {
+            found.albumKey?.removePrefix("yandex|").orEmpty()
+        }
+        if (trackId.isBlank() || albumId.isBlank()) return null
+        return trackId to albumId
+    }
+
+    suspend fun addTrackToRemoteInternal(
+        playlist: YandexRemotePlaylist,
+        track: Track,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val token = YandexSession.token?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("Войдите в Яндекс Музыку")
+        val resolved = resolveRemoteTrackId(track, token)
+            ?: throw IllegalStateException("Не удалось сопоставить трек с Яндекс Музыкой")
+        val (trackId, albumId) = resolved
+        val current = fetchRemotePlaylist(playlist.uid, playlist.kind, token)
+        val revision = current?.first?.revision ?: playlist.revision
+        val at = current?.second?.size() ?: playlist.trackCount
+        val diff = """[{"op":"insert","at":$at,"tracks":[{"id":"$trackId","albumId":"$albumId"}]}]"""
+        val (code, body) = Http.postForm(
+            "$BASE/users/${playlist.uid}/playlists/${playlist.kind}/change",
+            listOf(
+                "kind" to playlist.kind.toString(),
+                "revision" to revision.toString(),
+                "diff" to diff,
+            ),
+            baseHeaders(token),
+        )
+        if (code !in 200..299) throw IllegalStateException(parseOAuthError(body) ?: "Яндекс HTTP $code")
+        true
+    }
+
+    suspend fun removeTrackFromRemoteInternal(
+        playlist: YandexRemotePlaylist,
+        track: Track,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val token = YandexSession.token?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("Войдите в Яндекс Музыку")
+        val (meta, shorts) = fetchRemotePlaylist(playlist.uid, playlist.kind, token)
+            ?: throw IllegalStateException("Не удалось загрузить плейлист Яндекса")
+        val items = shorts.filterIsInstance<JsonObject>()
+        val trackId = resolveRemoteTrackId(track, token)?.first
+            ?: throw IllegalStateException("Не удалось сопоставить трек с Яндекс Музыкой")
+        val index = items.indexOfFirst { item -> item.str("id") == trackId }
+        if (index < 0) throw IllegalStateException("Трек не найден в плейлисте Яндекса")
+        val diff = """[{"op":"delete","from":$index,"to":$index}]"""
+        val (code, body) = Http.postForm(
+            "$BASE/users/${playlist.uid}/playlists/${playlist.kind}/change",
+            listOf(
+                "kind" to playlist.kind.toString(),
+                "revision" to meta.revision.toString(),
+                "diff" to diff,
+            ),
+            baseHeaders(token),
+        )
+        if (code !in 200..299) throw IllegalStateException(parseOAuthError(body) ?: "Яндекс HTTP $code")
+        true
+    }
+
+    suspend fun createRemotePlaylistInternal(title: String): YandexRemotePlaylist =
+        withContext(Dispatchers.IO) {
+            val token = YandexSession.token?.takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("Войдите в Яндекс Музыку")
+            val uid = requireUid(token)
+            val (code, body) = Http.postForm(
+                "$BASE/users/$uid/playlists/create",
+                listOf("title" to title.trim().ifBlank { "Новый плейлист" }, "visibility" to "private"),
+                baseHeaders(token),
+            )
+            if (code !in 200..299) throw IllegalStateException(parseOAuthError(body) ?: "Яндекс HTTP $code")
+            val result = resultOf(body) as? JsonObject
+                ?: throw IllegalStateException("Яндекс не вернул плейлист")
+            parseRemotePlaylist(result, uid)
+                ?: throw IllegalStateException("Не удалось разобрать плейлист Яндекса")
+        }
+
+    suspend fun renameRemotePlaylistInternal(
+        playlist: YandexRemotePlaylist,
+        name: String,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val token = YandexSession.token?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("Войдите в Яндекс Музыку")
+        val (code, body) = Http.postForm(
+            "$BASE/users/${playlist.uid}/playlists/${playlist.kind}/name",
+            listOf("value" to name.trim()),
+            baseHeaders(token),
+        )
+        if (code !in 200..299) throw IllegalStateException(parseOAuthError(body) ?: "Яндекс HTTP $code")
+        true
+    }
+
+    suspend fun deleteRemotePlaylistInternal(playlist: YandexRemotePlaylist): Boolean =
+        withContext(Dispatchers.IO) {
+            val token = YandexSession.token?.takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("Войдите в Яндекс Музыку")
+            val (code, body) = Http.postForm(
+                "$BASE/users/${playlist.uid}/playlists/${playlist.kind}/delete",
+                emptyList(),
+                baseHeaders(token),
+            )
+            if (code !in 200..299) throw IllegalStateException(parseOAuthError(body) ?: "Яндекс HTTP $code")
+            true
+        }
 
     // ----------------------------------------------------------- device flow
 
@@ -680,6 +950,27 @@ class YandexMusicSource : MusicSource {
 
         suspend fun pollDeviceToken(deviceCode: String): YandexPollResult =
             shared.pollDeviceTokenInternal(deviceCode)
+
+        suspend fun remotePlaylists(): List<YandexRemotePlaylist> =
+            shared.remotePlaylistsInternal()
+
+        suspend fun remotePlaylistTracks(uid: Long, kind: Int): List<Track> =
+            shared.remotePlaylistTracksInternal(uid, kind)
+
+        suspend fun addTrackToRemote(playlist: YandexRemotePlaylist, track: Track): Boolean =
+            shared.addTrackToRemoteInternal(playlist, track)
+
+        suspend fun removeTrackFromRemote(playlist: YandexRemotePlaylist, track: Track): Boolean =
+            shared.removeTrackFromRemoteInternal(playlist, track)
+
+        suspend fun createRemotePlaylist(title: String): YandexRemotePlaylist =
+            shared.createRemotePlaylistInternal(title)
+
+        suspend fun renameRemotePlaylist(playlist: YandexRemotePlaylist, name: String): Boolean =
+            shared.renameRemotePlaylistInternal(playlist, name)
+
+        suspend fun deleteRemotePlaylist(playlist: YandexRemotePlaylist): Boolean =
+            shared.deleteRemotePlaylistInternal(playlist)
 
         private const val BASE = "https://api.music.yandex.net"
         private const val OAUTH_BASE = "https://oauth.yandex.ru"

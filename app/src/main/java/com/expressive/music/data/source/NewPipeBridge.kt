@@ -99,7 +99,9 @@ object NewPipeBridge {
             uri.startsWith(PREFIX_YTVIDEO) ||
             uri.startsWith(PREFIX_SOUNDCLOUD) ||
             uri.startsWith(MonochromeTidalSource.PREFIX) ||
-            uri.startsWith(YandexMusicSource.PREFIX)
+            uri.startsWith(YandexMusicSource.PREFIX) ||
+            uri.startsWith(DeezerSource.PREFIX) ||
+            uri.startsWith(VkMusicSource.PREFIX)
 
     suspend fun searchYouTubeMusic(query: String, limit: Int = 20): List<Track> = withContext(Dispatchers.IO) {
         ensureInitialized()
@@ -398,7 +400,9 @@ object NewPipeBridge {
 
     suspend fun resolveTrack(track: Track, quality: StreamQuality? = null): Track {
         if (!isLazyUri(track.playbackUri)) return track
-        val resolved = resolvePlayableUrl(track.playbackUri, quality = quality) ?: return track
+        val resolved = runCatching {
+            resolvePlayableUrl(track.playbackUri, quality = quality)
+        }.getOrNull() ?: return track
         return track.copy(playbackUri = resolved)
     }
 
@@ -413,6 +417,12 @@ object NewPipeBridge {
         }
         if (lazyUri.startsWith(YandexMusicSource.PREFIX)) {
             return@withContext YandexMusicSource.resolvePlayableUrl(lazyUri, forceRefresh, quality)
+        }
+        if (lazyUri.startsWith(DeezerSource.PREFIX)) {
+            return@withContext DeezerSource.resolvePlayableUrl(lazyUri, forceRefresh, quality)
+        }
+        if (lazyUri.startsWith(VkMusicSource.PREFIX)) {
+            return@withContext VkMusicSource.resolvePlayableUrl(lazyUri, forceRefresh)
         }
         if (lazyUri.startsWith(PREFIX_YTVIDEO)) {
             val videoId = lazyUri.removePrefix(PREFIX_YTVIDEO).trim()
@@ -491,6 +501,12 @@ object NewPipeBridge {
         if (!isLazyUri(lazyUri)) return@withContext null
         if (lazyUri.startsWith(YandexMusicSource.PREFIX)) {
             return@withContext YandexMusicSource.inspect(lazyUri)
+        }
+        if (lazyUri.startsWith(DeezerSource.PREFIX)) {
+            return@withContext DeezerSource.inspect(lazyUri)
+        }
+        if (lazyUri.startsWith(VkMusicSource.PREFIX)) {
+            return@withContext VkMusicSource.inspect(lazyUri)
         }
         if (lazyUri.startsWith(MonochromeTidalSource.PREFIX)) {
             return@withContext MonochromeTidalSource.inspect(lazyUri)

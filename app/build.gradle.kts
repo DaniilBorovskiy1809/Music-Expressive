@@ -20,8 +20,8 @@ android {
         applicationId = "com.expressive.music"
         minSdk = 26
         targetSdk = 35
-        versionCode = 25
-        versionName = "3.2.5"
+        versionCode = 26
+        versionName = "3.2.6"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -125,6 +125,7 @@ dependencies {
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
     implementation(libs.coil.compose)
     implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.documentfile)
     implementation(libs.androidx.work.runtime.ktx)
 
     testImplementation(libs.junit)

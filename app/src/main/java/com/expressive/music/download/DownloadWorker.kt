@@ -6,6 +6,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
@@ -15,6 +19,7 @@ import com.expressive.music.data.db.SavedTrackEntity
 import com.expressive.music.data.net.Http
 import com.expressive.music.data.source.NewPipeBridge
 import com.expressive.music.data.source.StreamQuality
+import com.expressive.music.playback.DeezerDataSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +40,7 @@ import java.io.OutputStream
  * Использует Http.downloadClient (браузерный User-Agent, без 90-секундного callTimeout)
  * и автоматическое обновление устаревших lazy-ссылок YouTube/Tidal/SoundCloud при 403/410.
  */
+@OptIn(UnstableApi::class)
 class DownloadWorker(
     context: Context,
     params: WorkerParameters,
@@ -85,6 +91,103 @@ class DownloadWorker(
             }
 
             var resolvedUrl = resolveUrl(url, forceRefresh = false, quality = downloadQuality)
+
+            // Deezer отдаёт BF_CBC_STRIPE-поток. Скачиваем через тот же
+            // расшифровывающий DataSource, что и плеер, иначе файл будет битым.
+            if (resolvedUrl.contains("#deezer=")) {
+                val source = DeezerDataSource(Http.downloadClient)
+                try {
+                    val spec = DataSpec.Builder()
+                        .setUri(Uri.parse(resolvedUrl))
+                        .setLength(C.LENGTH_UNSET.toLong())
+                        .build()
+                    val declaredLength = source.open(spec)
+                    val total = declaredLength.takeIf { it > 0 } ?: 0L
+                    val mime = source.responseHeaders["Content-Type"]
+                        ?.firstOrNull()
+                        ?.substringBefore(';')
+                        ?.trim()
+                        ?.lowercase()
+                    val extension = extensionFor(resolvedUrl, mime ?: "audio/mpeg")
+                    target = createTargetUri(title, artist, album, mime, extension, downloadFolder)
+                        ?: throw IOException("Не удалось создать файл для сохранения")
+                    val outputTarget = target ?: throw IOException("Не удалось создать файл для сохранения")
+
+                    var written = 0L
+                    var lastReportedProgress = -1
+                    var lastReportTime = 0L
+                    val sink = openOutput(outputTarget)
+                        ?: throw IOException("Нет доступа на запись файла")
+                    sink.use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            if (isStopped || !isActive) {
+                                throw CancellationException("Загрузка отменена")
+                            }
+                            val read = source.read(buffer, 0, buffer.size)
+                            if (read == C.RESULT_END_OF_INPUT) break
+                            if (read <= 0) continue
+                            output.write(buffer, 0, read)
+                            written += read
+                            if (total > 0) {
+                                val progress = ((written * 100) / total).toInt().coerceIn(0, 100)
+                                val now = System.currentTimeMillis()
+                                if (progress != lastReportedProgress &&
+                                    (progress - lastReportedProgress >= 3 ||
+                                        now - lastReportTime >= 400L ||
+                                        progress == 100)
+                                ) {
+                                    lastReportedProgress = progress
+                                    lastReportTime = now
+                                    downloads.updateProgress(trackId, progress, now)
+                                    setProgress(workDataOf(KEY_PROGRESS to progress, KEY_TOTAL to total))
+                                }
+                            }
+                        }
+                    }
+
+                    if (written <= 0L) throw IOException("Получен пустой аудиофайл")
+                    if (isStopped || !isActive) throw CancellationException("Загрузка отменена")
+                    markReady(outputTarget)
+
+                    val now = System.currentTimeMillis()
+                    downloads.updateProgress(trackId, 100, now)
+                    downloads.updateResult(trackId, DownloadEntity.STATUS_DONE, outputTarget.toString(), now)
+                    val existingSaved = container.database.savedTracks().byId(trackId)
+                    container.database.savedTracks().upsert(
+                        existingSaved?.copy(playbackUri = url, isLocal = true)
+                            ?: SavedTrackEntity(
+                                id = trackId,
+                                title = title,
+                                artist = artist,
+                                album = album,
+                                albumKey = albumKey,
+                                artworkUri = artwork,
+                                playbackUri = url,
+                                sourceId = sourceId,
+                                sourceName = sourceName,
+                                durationMs = durationMs,
+                                trackNumber = trackNumber,
+                                year = year,
+                                isLocal = true,
+                                isLive = false,
+                                addedAt = now,
+                            ),
+                    )
+                    target = null
+                    artwork?.let { artUrl ->
+                        val coverKey = albumKey?.takeIf { it.isNotBlank() }
+                            ?: lyricsKey?.takeIf { it.isNotBlank() }
+                        coverKey?.let { key ->
+                            runCatching { container.covers.save(key, artUrl) }
+                        }
+                    }
+                    return@withContext Result.success()
+                } finally {
+                    runCatching { source.close() }
+                }
+            }
+
             var response = executeDownload(resolvedUrl)
 
             // Если кэшированная ссылка YouTube/SoundCloud/Tidal протухла (403/410) — переполучаем свежую
@@ -384,7 +487,8 @@ class DownloadWorker(
             }
             if (byMime != null) return byMime
 
-            val fromUrl = resolvedUrl.substringBefore('?').substringAfterLast('.', "").lowercase()
+            val fromUrl = resolvedUrl.substringBefore('#').substringBefore('?')
+                .substringAfterLast('.', "").lowercase()
             if (fromUrl in setOf("mp3", "m4a", "aac", "ogg", "opus", "flac", "wav", "webm")) return fromUrl
             return "m4a"
         }

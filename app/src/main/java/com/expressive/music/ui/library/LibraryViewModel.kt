@@ -10,6 +10,8 @@ import com.expressive.music.data.model.Artist
 import com.expressive.music.data.model.Playlist
 import com.expressive.music.data.model.Track
 import com.expressive.music.data.model.TrackKeys
+import com.expressive.music.data.source.YandexRemotePlaylist
+import com.expressive.music.data.source.YandexSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,6 +25,7 @@ enum class LibraryTab(val title: String) {
     ARTISTS("Артисты"),
     PLAYLISTS("Плейлисты"),
     DOWNLOADS("Загрузки"),
+    YANDEX("Яндекс"),
 }
 
 data class LibraryState(
@@ -34,6 +37,9 @@ data class LibraryState(
     val artists: List<Artist> = emptyList(),
     val playlists: List<Playlist> = emptyList(),
     val downloads: List<DownloadEntity> = emptyList(),
+    val yandexPlaylists: List<YandexRemotePlaylist> = emptyList(),
+    val yandexLoading: Boolean = false,
+    val yandexError: String? = null,
     val error: String? = null,
 ) {
     fun tracksOf(artist: Artist): List<Track> {
@@ -68,6 +74,19 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 refresh()
             }
         }
+        viewModelScope.launch {
+            container.preferences.yandexToken.collect { token ->
+                if (token.isNullOrBlank()) {
+                    _state.value = _state.value.copy(
+                        yandexPlaylists = emptyList(),
+                        yandexLoading = false,
+                        yandexError = null,
+                    )
+                } else {
+                    refreshYandexPlaylists()
+                }
+            }
+        }
         refresh()
     }
 
@@ -77,8 +96,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun refresh() {
         viewModelScope.launch {
-            val localEnabled = container.preferences.showLocalDeviceMusicCached
-            val missingPermission = localEnabled && !container.localSource.hasPermission()
+            runCatching { container.preferences.localFoldersOnce() }
+            val localEnabled = runCatching {
+                container.preferences.showLocalDeviceMusicOnce()
+            }.getOrDefault(container.preferences.showLocalDeviceMusicCached)
+            val missingPermission = localEnabled && !container.localSource.hasPermission() &&
+                !container.localSource.hasFolders()
             _state.value = _state.value.copy(
                 loading = _state.value.tracks.isEmpty() && _state.value.albums.isEmpty(),
                 error = null,
@@ -159,6 +182,92 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun addToPlaylist(playlistId: Long, track: Track) {
         viewModelScope.launch { container.library.addToPlaylist(playlistId, track) }
     }
+
+    fun removeFromLibrary(track: Track) {
+        if (track.id.startsWith("local:")) return
+        viewModelScope.launch {
+            runCatching {
+                if (container.downloads.statusOf(track.id) != null) {
+                    container.downloads.remove(track.id, removeFromLibrary = true)
+                } else {
+                    container.library.removeFromLibrary(track.id)
+                }
+            }
+            refresh()
+        }
+    }
+
+    fun refreshYandexPlaylists() {
+        if (!container.yandexPlaylists.isConnected) {
+            _state.value = _state.value.copy(yandexPlaylists = emptyList(), yandexLoading = false)
+            return
+        }
+        viewModelScope.launch {
+            _state.value = _state.value.copy(yandexLoading = true, yandexError = null)
+            runCatching { withContext(Dispatchers.IO) { container.yandexPlaylists.playlists() } }
+                .fold(
+                    onSuccess = { rows ->
+                        _state.value = _state.value.copy(
+                            yandexLoading = false,
+                            yandexPlaylists = rows,
+                            yandexError = null,
+                        )
+                    },
+                    onFailure = { error ->
+                        _state.value = _state.value.copy(
+                            yandexLoading = false,
+                            yandexError = error.message ?: "Не удалось загрузить плейлисты Яндекса",
+                        )
+                    },
+                )
+        }
+    }
+
+    fun createYandexPlaylist(name: String, onCreated: (YandexRemotePlaylist) -> Unit) {
+        viewModelScope.launch {
+            val created = runCatching {
+                withContext(Dispatchers.IO) { container.yandexPlaylists.create(name) }
+            }.getOrNull()
+            if (created != null) {
+                refreshYandexPlaylists()
+                onCreated(created)
+            } else {
+                _state.value = _state.value.copy(yandexError = "Не удалось создать плейлист Яндекса")
+            }
+        }
+    }
+
+    fun renameYandexPlaylist(playlist: YandexRemotePlaylist, name: String) {
+        viewModelScope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) { container.yandexPlaylists.rename(playlist, name) }
+            }
+            if (result.isFailure) {
+                _state.value = _state.value.copy(
+                    yandexError = result.exceptionOrNull()?.message
+                        ?: "Не удалось переименовать плейлист",
+                )
+            }
+            refreshYandexPlaylists()
+        }
+    }
+
+    fun deleteYandexPlaylist(playlist: YandexRemotePlaylist) {
+        viewModelScope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) { container.yandexPlaylists.delete(playlist) }
+            }
+            if (result.isFailure) {
+                _state.value = _state.value.copy(
+                    yandexError = result.exceptionOrNull()?.message
+                        ?: "Не удалось удалить плейлист",
+                )
+            }
+            refreshYandexPlaylists()
+        }
+    }
+
+    fun isYandexConnected(): Boolean = !YandexSession.token.isNullOrBlank()
 
     fun favoritesFlow() = container.library.favoriteIds()
 }

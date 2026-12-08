@@ -4,10 +4,12 @@ import android.Manifest
 import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
+import androidx.documentfile.provider.DocumentFile
 import com.expressive.music.data.model.Album
 import com.expressive.music.data.model.Artist
 import com.expressive.music.data.model.Track
@@ -16,25 +18,29 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Источник «Устройство»: всё аудио из MediaStore, включая файлы,
- * скачанные самим приложением (Music/Expressive).
+ * Источник «Устройство»: аудио из MediaStore и из папок, выбранных
+ * пользователем через SAF. Папки индексируются рекурсивно и группируются
+ * по исполнителю и альбому так же, как обычные локальные файлы.
  */
 class LocalSource(
     private val context: Context,
     private val isEnabled: () -> Boolean = { false },
+    private val folderUris: () -> Set<String> = { emptySet() },
 ) : MusicSource {
 
     override val id: String = "local"
     override val title: String = "Устройство"
 
     override val isAvailable: Boolean
-        get() = isEnabled() && hasPermission()
+        get() = folderUris().isNotEmpty() || (isEnabled() && hasPermission())
 
     fun hasPermission(): Boolean {
         val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
         else Manifest.permission.READ_EXTERNAL_STORAGE
         return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
     }
+
+    fun hasFolders(): Boolean = folderUris().isNotEmpty()
 
     private val projection = arrayOf(
         MediaStore.Audio.Media._ID,
@@ -55,29 +61,44 @@ class LocalSource(
     private val selectionArgs = arrayOf("audio/%")
     private val sortOrder = "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
 
+    private val folderLock = Any()
+
+    @Volatile
+    private var folderCache: Pair<Set<String>, List<Track>> = emptySet<String>() to emptyList()
+
+    /** Сбрасывает кэш после добавления/удаления папки. */
+    fun invalidateFolders() {
+        synchronized(folderLock) { folderCache = emptySet<String>() to emptyList() }
+    }
+
     override suspend fun search(query: String, limit: Int): List<Track> = withContext(Dispatchers.IO) {
-        if (!isAvailable) return@withContext emptyList()
+        if (query.isBlank()) return@withContext emptyList()
         val like = "%${query.trim()}%"
-        load(
-            selection = "$selection AND (${MediaStore.Audio.Media.TITLE} LIKE ? OR " +
-                "${MediaStore.Audio.Media.ARTIST} LIKE ? OR ${MediaStore.Audio.Media.ALBUM} LIKE ?)",
-            selectionArgs = selectionArgs + arrayOf(like, like, like),
-            limit = limit,
-        )
+        val media = if (isEnabled() && hasPermission()) {
+            load(
+                selection = "$selection AND (${MediaStore.Audio.Media.TITLE} LIKE ? OR " +
+                    "${MediaStore.Audio.Media.ARTIST} LIKE ? OR ${MediaStore.Audio.Media.ALBUM} LIKE ?)",
+                selectionArgs = selectionArgs + arrayOf(like, like, like),
+                limit = limit,
+            )
+        } else {
+            emptyList()
+        }
+        val needle = TrackKeys.normalize(query)
+        val folders = folderTracks().filter { track ->
+            TrackKeys.normalize(track.title).contains(needle) ||
+                TrackKeys.normalize(track.artist).contains(needle) ||
+                TrackKeys.normalize(track.album.orEmpty()).contains(needle)
+        }
+        dedupe(media + folders).take(limit)
     }
 
     override suspend fun resolveUrl(url: String): List<Track> = emptyList()
 
     override suspend fun searchAlbums(query: String, limit: Int): List<Album> =
         withContext(Dispatchers.IO) {
-            if (!isAvailable || query.isBlank()) return@withContext emptyList()
-            val like = "%${query.trim()}%"
-            val tracks = load(
-                selection = "$selection AND (${MediaStore.Audio.Media.ALBUM} LIKE ? OR " +
-                    "${MediaStore.Audio.Media.ARTIST} LIKE ?)",
-                selectionArgs = selectionArgs + arrayOf(like, like),
-                limit = 4000,
-            )
+            if (query.isBlank()) return@withContext emptyList()
+            val tracks = all(limit = 5000)
             val q = query.trim().lowercase()
             buildAlbums(tracks)
                 .filter { album ->
@@ -87,22 +108,34 @@ class LocalSource(
         }
 
     override suspend fun albumTracks(albumKey: String): List<Track> {
-        val albumId = albumKey.removePrefix("local:").toLongOrNull() ?: return emptyList()
-        return tracksOfAlbum(albumId)
+        val albumId = albumKey.removePrefix("local:").toLongOrNull()
+        if (albumId != null && isEnabled() && hasPermission()) {
+            val localItems = tracksOfAlbum(albumId)
+            if (localItems.isNotEmpty()) return localItems
+        }
+        return all(limit = 5000).filter { track ->
+            track.albumKey == albumKey ||
+                (!track.album.isNullOrBlank() &&
+                    syntheticAlbumKey(track.album, track.artist) == albumKey)
+        }
     }
 
     suspend fun recent(limit: Int = 20): List<Track> = withContext(Dispatchers.IO) {
-        if (!isAvailable) return@withContext emptyList()
-        load(orderBy = "${MediaStore.Audio.Media.DATE_ADDED} DESC", limit = limit)
+        val media = if (isEnabled() && hasPermission()) {
+            load(orderBy = "${MediaStore.Audio.Media.DATE_ADDED} DESC", limit = limit)
+        } else {
+            emptyList()
+        }
+        dedupe(media + folderTracks()).take(limit)
     }
 
     suspend fun all(limit: Int = 5000): List<Track> = withContext(Dispatchers.IO) {
-        if (!isAvailable) return@withContext emptyList()
-        load(limit = limit)
+        val media = if (isEnabled() && hasPermission()) load(limit = limit) else emptyList()
+        dedupe(media + folderTracks()).take(limit)
     }
 
     suspend fun byIds(ids: List<Long>): List<Track> = withContext(Dispatchers.IO) {
-        if (!isAvailable || ids.isEmpty()) return@withContext emptyList()
+        if (!isEnabled() || !hasPermission() || ids.isEmpty()) return@withContext emptyList()
         load(
             selection = "${MediaStore.Audio.Media._ID} IN (${ids.joinToString(",")})",
             selectionArgs = null,
@@ -111,7 +144,7 @@ class LocalSource(
     }
 
     suspend fun tracksOfAlbum(albumId: Long): List<Track> = withContext(Dispatchers.IO) {
-        if (!isAvailable) return@withContext emptyList()
+        if (!isEnabled() || !hasPermission()) return@withContext emptyList()
         load(
             selection = "$selection AND ${MediaStore.Audio.Media.ALBUM_ID} = ?",
             selectionArgs = selectionArgs + albumId.toString(),
@@ -127,7 +160,117 @@ class LocalSource(
 
     fun artistsOf(tracks: List<Track>): List<Artist> = buildArtists(tracks)
 
+    // -------------------------------------------------------------- папки SAF
+
+    suspend fun folderTracks(forceRefresh: Boolean = false): List<Track> {
+        val keys = folderUris()
+        if (keys.isEmpty()) return emptyList()
+        synchronized(folderLock) {
+            if (!forceRefresh && folderCache.first == keys) return folderCache.second
+        }
+        val scanned = withContext(Dispatchers.IO) {
+            keys.flatMap { value ->
+                runCatching { scanTree(Uri.parse(value)) }.getOrDefault(emptyList())
+            }.distinctBy { it.playbackUri }
+        }
+        synchronized(folderLock) { folderCache = keys to scanned }
+        return scanned
+    }
+
+    private fun scanTree(uri: Uri): List<Track> {
+        val root = runCatching { DocumentFile.fromTreeUri(context, uri) }.getOrNull() ?: return emptyList()
+        val result = ArrayList<Track>()
+        val queue = ArrayDeque<Pair<DocumentFile, Int>>()
+        queue.add(root to 0)
+        while (queue.isNotEmpty() && result.size < MAX_FOLDER_TRACKS) {
+            val (dir, depth) = queue.removeFirst()
+            if (depth > MAX_DEPTH) continue
+            val children = runCatching { dir.listFiles() }.getOrDefault(emptyArray())
+            for (file in children) {
+                if (result.size >= MAX_FOLDER_TRACKS) break
+                if (file.isDirectory) {
+                    queue.add(file to depth + 1)
+                } else if (isAudioFile(file)) {
+                    readFolderTrack(file)?.let(result::add)
+                }
+            }
+        }
+        return result
+    }
+
+    private fun isAudioFile(file: DocumentFile): Boolean {
+        if (file.type?.startsWith("audio/") == true) return true
+        val ext = file.name?.substringAfterLast('.', "")?.lowercase().orEmpty()
+        return ext in AUDIO_EXTENSIONS
+    }
+
+    private fun readFolderTrack(file: DocumentFile): Track? {
+        val uri = file.uri
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, uri)
+        } catch (_: Exception) {
+            retriever.release()
+            return null
+        }
+        return try {
+            val title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: file.name?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }
+                ?: "Без названия"
+            val artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                ?.trim()
+                ?.takeIf { it.isNotBlank() && it != "<unknown>" }
+                ?: ""
+            val album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
+                ?.trim()
+                ?.takeIf { it.isNotBlank() && it != "<unknown>" }
+            val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull()
+            val year = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+            val trackNumber = retriever
+                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)
+                ?.substringBefore('/')
+                ?.trim()
+                ?.toIntOrNull()
+                ?.takeIf { it > 0 }
+            Track(
+                id = "folder:${uri.toString().hashCode()}",
+                title = title,
+                artist = artist,
+                album = album,
+                albumKey = album?.let { syntheticAlbumKey(it, artist) },
+                durationMs = duration?.takeIf { it > 0 },
+                artworkUri = null,
+                playbackUri = uri.toString(),
+                sourceId = id,
+                sourceName = this@LocalSource.title,
+                trackNumber = trackNumber,
+                year = year,
+                isLocal = true,
+            )
+        } finally {
+            retriever.release()
+        }
+    }
+
+    /** Убирает дубли между MediaStore и выбранной папкой. */
+    private fun dedupe(tracks: List<Track>): List<Track> =
+        tracks.distinctBy { track ->
+            "${TrackKeys.normalize(track.artist)}|${TrackKeys.normalize(track.title)}|${track.durationMs ?: 0L}"
+        }
+
     companion object {
+        private const val MAX_DEPTH = 8
+        private const val MAX_FOLDER_TRACKS = 5000
+
+        private val AUDIO_EXTENSIONS = setOf(
+            "mp3", "m4a", "aac", "flac", "ogg", "oga", "opus", "wav", "wma", "mp4", "webm",
+        )
+
         fun syntheticAlbumKey(album: String, artist: String): String =
             "album:${TrackKeys.normalize(album)}::${TrackKeys.normalize(artist)}"
 

@@ -16,6 +16,8 @@ import com.expressive.music.data.net.Http
 import com.expressive.music.data.source.MonochromeTidalSource
 import com.expressive.music.data.source.StreamQuality
 import com.expressive.music.data.source.StreamQualityHolder
+import com.expressive.music.data.source.DeezerSession
+import com.expressive.music.data.source.VkSession
 import com.expressive.music.data.source.YandexMusicSource
 import com.expressive.music.data.source.YandexSession
 import com.expressive.music.playback.AudioEffectsManager
@@ -23,6 +25,7 @@ import com.expressive.music.data.lyrics.LyricsSource
 import com.expressive.music.playback.EqPreset
 import com.expressive.music.playback.TrackCodec
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.builtins.MapSerializer
@@ -90,6 +93,9 @@ class PreferencesRepository(private val context: Context) {
     private val keyAskDownloadQuality = booleanPreferencesKey("ask_download_quality")
     private val keyParallelDownloads = booleanPreferencesKey("parallel_downloads")
     private val keyYandexToken = stringPreferencesKey("yandex_token")
+    private val keyDeezerArl = stringPreferencesKey("deezer_arl")
+    private val keyVkToken = stringPreferencesKey("vk_token")
+    private val keyLocalFolders = stringSetPreferencesKey("local_folders")
     private val keyThemeMode = stringPreferencesKey("theme_mode")
     private val keyAccentPalette = stringPreferencesKey("accent_palette")
     private val keyPureBlack = booleanPreferencesKey("pure_black")
@@ -117,6 +123,10 @@ class PreferencesRepository(private val context: Context) {
 
     @Volatile
     var sleepShakeCached: Boolean = false
+        private set
+
+    @Volatile
+    var localFoldersCached: Set<String> = emptySet()
         private set
 
     val lastPlayed: Flow<Track?> = context.settingsStore.data
@@ -160,6 +170,34 @@ class PreferencesRepository(private val context: Context) {
             YandexSession.token = value
             value
         }
+        .distinctUntilChanged()
+
+    /** ARL-cookie Deezer, полученный после входа в веб-версии. */
+    val deezerArl: Flow<String?> = context.settingsStore.data
+        .map { prefs ->
+            val value = prefs[keyDeezerArl]?.trim()?.takeIf { it.isNotBlank() }
+            DeezerSession.arl = value
+            value
+        }
+        .distinctUntilChanged()
+
+    /** access_token VK Музыки. */
+    val vkToken: Flow<String?> = context.settingsStore.data
+        .map { prefs ->
+            val value = prefs[keyVkToken]?.trim()?.takeIf { it.isNotBlank() }
+            VkSession.token = value
+            value
+        }
+        .distinctUntilChanged()
+
+    /** SAF-деревья локальных папок, добавленных пользователем. */
+    val localFolders: Flow<List<String>> = context.settingsStore.data
+        .map { prefs ->
+            val value = prefs[keyLocalFolders]?.toList()?.sorted().orEmpty()
+            localFoldersCached = value.toSet()
+            value
+        }
+        .distinctUntilChanged()
 
     val themeMode: Flow<ThemeMode> = context.settingsStore.data
         .map { prefs -> ThemeMode.fromId(prefs[keyThemeMode]) }
@@ -289,6 +327,8 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun showLocalDeviceMusicOnce(): Boolean = showLocalDeviceMusic.first()
+
     suspend fun setStreamQuality(quality: StreamQuality) {
         StreamQualityHolder.cached = quality
         // Старые ссылки выданы под прежнее качество — сбрасываем кэш.
@@ -320,6 +360,7 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setYandexToken(token: String?) {
         val normalized = token?.trim()?.takeIf { it.isNotBlank() }
         YandexSession.token = normalized
+        YandexSession.uid = null
         if (normalized == null) {
             YandexSession.login = null
             YandexSession.hasPlus = null
@@ -333,6 +374,51 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setDeezerArl(arl: String?) {
+        val raw = arl?.trim().orEmpty()
+        val normalized = Regex("""(?:^|;\s*)arl=([^;]+)""")
+            .find(raw)?.groupValues?.getOrNull(1)
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: raw.takeIf { it.isNotBlank() && !it.contains("arl=") }
+        DeezerSession.arl = normalized
+        DeezerSession.invalidate()
+        runCatching {
+            context.settingsStore.edit { prefs ->
+                if (normalized == null) prefs.remove(keyDeezerArl)
+                else prefs[keyDeezerArl] = normalized
+            }
+        }
+    }
+
+    suspend fun setVkToken(token: String?) {
+        val raw = token?.trim().orEmpty()
+        val normalized = Regex("""(?:^|&)access_token=([^&]+)""")
+            .find(raw)?.groupValues?.getOrNull(1)
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: raw.takeIf { it.isNotBlank() && !it.contains("access_token=") }
+        VkSession.token = normalized
+        VkSession.invalidate()
+        runCatching {
+            context.settingsStore.edit { prefs ->
+                if (normalized == null) prefs.remove(keyVkToken)
+                else prefs[keyVkToken] = normalized
+            }
+        }
+    }
+
+    suspend fun setLocalFolders(uris: Collection<String>) {
+        val normalized = uris.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        localFoldersCached = normalized
+        runCatching {
+            context.settingsStore.edit { prefs ->
+                if (normalized.isEmpty()) prefs.remove(keyLocalFolders)
+                else prefs[keyLocalFolders] = normalized
+            }
+        }
+    }
+
     suspend fun streamQualityOnce(): StreamQuality = streamQuality.first()
 
     suspend fun downloadQualityOnce(): StreamQuality = downloadQuality.first()
@@ -342,6 +428,12 @@ class PreferencesRepository(private val context: Context) {
     suspend fun parallelDownloadsOnce(): Boolean = parallelDownloads.first()
 
     suspend fun yandexTokenOnce(): String? = yandexToken.first()
+
+    suspend fun deezerArlOnce(): String? = deezerArl.first()
+
+    suspend fun vkTokenOnce(): String? = vkToken.first()
+
+    suspend fun localFoldersOnce(): Set<String> = localFolders.first().toSet()
 
     suspend fun saveLastPlayed(track: Track) {
         runCatching {

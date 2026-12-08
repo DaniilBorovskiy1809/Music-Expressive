@@ -1,12 +1,17 @@
 package com.expressive.music.playback
 
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
 import com.expressive.music.data.net.Http
 
 /**
- * HTTP-заголовки только для YouTube.
+ * HTTP-заголовки для конкретных источников + прозрачная расшифровка Deezer.
  *
  * Раньше Referer/Origin от YouTube отправлялись вообще всем источникам.
  * Яндекс Музыка отвечает на такой Referer ошибкой 403, из-за чего плеер
@@ -18,13 +23,24 @@ class SmartHttpDataSourceFactory : DataSource.Factory {
         .setUserAgent(Http.BROWSER_USER_AGENT)
         .setAllowCrossProtocolRedirects(true)
 
-    override fun createDataSource(): DataSource = HeaderRoutingDataSource(httpFactory.createDataSource())
+    override fun createDataSource(): DataSource = HeaderRoutingDataSource(httpFactory)
 
+    @OptIn(UnstableApi::class)
     private class HeaderRoutingDataSource(
-        private val upstream: DataSource,
-    ) : DataSource by upstream {
+        private val httpFactory: DefaultHttpDataSource.Factory,
+    ) : BaseDataSource(true) {
+
+        private var delegate: DataSource? = null
+        private var started = false
 
         override fun open(dataSpec: DataSpec): Long {
+            close()
+            val active = if (DeezerDataSource.isEncrypted(dataSpec.uri)) {
+                DeezerDataSource()
+            } else {
+                httpFactory.createDataSource()
+            }
+            delegate = active
             val host = dataSpec.uri.host.orEmpty().lowercase()
             val headers = if (
                 host.endsWith("googlevideo.com") ||
@@ -43,7 +59,36 @@ class SmartHttpDataSourceFactory : DataSource.Factory {
             } else {
                 emptyMap()
             }
-            return upstream.open(if (headers.isEmpty()) dataSpec else dataSpec.withAdditionalHeaders(headers))
+            val length = active.open(
+                if (headers.isEmpty()) dataSpec else dataSpec.withAdditionalHeaders(headers),
+            )
+            transferStarted(dataSpec)
+            started = true
+            return length
         }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            val active = delegate ?: return C.RESULT_END_OF_INPUT
+            val read = active.read(buffer, offset, length)
+            if (read > 0) bytesTransferred(read)
+            return read
+        }
+
+        override fun close() {
+            try {
+                delegate?.close()
+            } finally {
+                delegate = null
+                if (started) {
+                    started = false
+                    transferEnded()
+                }
+            }
+        }
+
+        override fun getUri(): Uri? = delegate?.uri
+
+        override fun getResponseHeaders(): Map<String, List<String>> =
+            delegate?.responseHeaders ?: emptyMap()
     }
 }
