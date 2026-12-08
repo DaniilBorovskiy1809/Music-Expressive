@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,10 +27,12 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.NorthWest
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,11 +52,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.expressive.music.data.model.Album
+import com.expressive.music.data.model.Artist
 import com.expressive.music.data.model.Track
+import com.expressive.music.data.source.SearchDiagnostics
 import com.expressive.music.ui.components.Artwork
 import com.expressive.music.ui.components.Chip
 import com.expressive.music.ui.components.ConnectedButtonGroup
@@ -71,6 +78,7 @@ import com.expressive.music.util.looksLikeUrl
 fun SearchScreen(
     onPlayAll: (List<Track>, Int) -> Unit,
     onAlbumClick: (Album) -> Unit = {},
+    onArtistClick: (String) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: SearchViewModel = viewModel(),
 ) {
@@ -78,7 +86,9 @@ fun SearchScreen(
     val history by viewModel.history.collectAsStateWithLifecycle()
     val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle(initialValue = emptyList())
+    val diagnostics by viewModel.diagnostics.collectAsStateWithLifecycle()
     var pickedTrack by remember { mutableStateOf<Track?>(null) }
+    var showDiagnostics by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { viewModel.loadFavorites() }
 
@@ -90,14 +100,30 @@ fun SearchScreen(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Editorial screen header
-        Text(
-            text = "Поиск",
-            style = MaterialTheme.typography.headlineLarge,
-            fontWeight = FontWeight.Black,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 10.dp),
-        )
+        // Editorial screen header + журнал поиска для диагностики источников.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 8.dp, top = 20.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Поиск",
+                style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.Black,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            if (diagnostics.isNotEmpty()) {
+                IconButton(onClick = { showDiagnostics = true }) {
+                    Icon(
+                        imageVector = Icons.Default.Info,
+                        contentDescription = "Диагностика поиска",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
 
         // M3 Expressive Pill Search Bar (corner-full, tonal surfaceContainerHigh, no harsh border)
         OutlinedTextField(
@@ -226,7 +252,7 @@ fun SearchScreen(
                 }
             }
 
-            state.groups.isEmpty() && state.albums.isEmpty() -> {
+            state.groups.isEmpty() && state.albums.isEmpty() && state.artists.isEmpty() -> {
                 if (looksLikeUrl(state.query)) {
                     EmptyState(
                         icon = Icons.Default.Link,
@@ -276,6 +302,23 @@ fun SearchScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 24.dp),
                 ) {
+                    if (state.artists.isNotEmpty()) {
+                        item(key = "artists") {
+                            SectionHeader(title = "Исполнители")
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                items(state.artists, key = { it.name.lowercase() }) { artist ->
+                                    SearchArtistCard(
+                                        artist = artist,
+                                        onClick = { onArtistClick(artist.name) },
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
+                    }
                     if (state.albums.isNotEmpty()) {
                         item(key = "albums") {
                             SectionHeader(title = "Альбомы")
@@ -298,6 +341,16 @@ fun SearchScreen(
                             SectionHeader(
                                 title = group.sourceTitle + if (group.error != null) " · ошибка" else "",
                             )
+                        }
+                        if (group.error != null && group.tracks.isEmpty()) {
+                            item(key = "error:$groupIndex") {
+                                Text(
+                                    text = "Источник не ответил: ${group.error}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                                )
+                            }
                         }
                         itemsIndexed(
                             group.tracks,
@@ -342,6 +395,13 @@ fun SearchScreen(
                 }
             }
         }
+    }
+
+    if (showDiagnostics) {
+        SearchDiagnosticsDialog(
+            entries = diagnostics,
+            onDismiss = { showDiagnostics = false },
+        )
     }
 
     pickedTrack?.let { track ->
@@ -389,4 +449,84 @@ private fun SearchAlbumCard(album: Album, onClick: () -> Unit) {
             maxLines = 1,
         )
     }
+}
+
+
+@Composable
+private fun SearchArtistCard(artist: Artist, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .width(104.dp)
+            .clip(RoundedCornerShape(ExpressiveCorners.Large))
+            .clickable(onClick = onClick)
+            .padding(4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Artwork(
+            url = artist.artworkUri,
+            size = 92.dp,
+            cornerRadius = 46.dp,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = artist.name,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = artist.sourceName.ifBlank { "Исполнитель" },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun SearchDiagnosticsDialog(
+    entries: List<SearchDiagnostics.Entry>,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Диагностика поиска") },
+        text = {
+            LazyColumn(modifier = Modifier.heightIn(max = 460.dp)) {
+                items(entries.asReversed()) { entry ->
+                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+                        Text(
+                            text = "${entry.sourceTitle} · ${entry.stage}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        val color = when (entry.status) {
+                            "ok" -> MaterialTheme.colorScheme.primary
+                            "empty" -> MaterialTheme.colorScheme.onSurfaceVariant
+                            else -> MaterialTheme.colorScheme.error
+                        }
+                        Text(
+                            text = "${entry.status.uppercase()} · ${entry.resultCount} рез. · ${entry.elapsedMs} мс",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = color,
+                        )
+                        entry.message?.takeIf { it.isNotBlank() }?.let { message ->
+                            Text(
+                                text = message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 5,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Закрыть") }
+        },
+    )
 }

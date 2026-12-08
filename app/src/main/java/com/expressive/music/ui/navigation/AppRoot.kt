@@ -253,6 +253,7 @@ fun AppRoot(
                 SearchScreen(
                     onPlayAll = { tracks, index -> container?.player?.playAll(tracks, index) },
                     onAlbumClick = { album -> navController.navigate(Routes.album(album.key)) },
+                    onArtistClick = { artist -> navController.navigate(Routes.artist(artist)) },
                 )
             }
 

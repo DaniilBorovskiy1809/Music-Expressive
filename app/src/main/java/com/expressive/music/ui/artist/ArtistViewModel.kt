@@ -86,19 +86,20 @@ class ArtistViewModel(application: Application) : AndroidViewModel(application) 
 
             if (offline) return@launch
 
-            val online = runCatching {
+            val onlineData = runCatching {
                 withContext(Dispatchers.IO) {
                     val libKeys = libTracks.map { it.lyricsKey }.toSet()
-                    val yt = runCatching {
-                        container.ytMusicSource.search(cleanName, limit = 15)
-                    }.getOrDefault(emptyList())
-                    val tidal = runCatching {
-                        container.sources.firstOrNull { it.id == "tidal" }
-                            ?.search(cleanName, limit = 15)
-                            .orEmpty()
-                    }.getOrDefault(emptyList())
 
-                    val combined = (tidal + yt)
+                    // Раньше здесь были только YouTube и несуществующий sourceId
+                    // "tidal". Теперь берём все доступные источники, включая
+                    // Яндекс Музыку и Monochrome, и отдельно их альбомы.
+                    val groups = container.registry.search(
+                        query = cleanName,
+                        limit = 25,
+                        timeoutMs = 12_000,
+                    )
+                    val combined = groups
+                        .flatMap { it.tracks }
                         .filter { track ->
                             val normArtist = TrackKeys.normalize(track.artist)
                             normArtist.contains(normTarget) || normTarget.contains(normArtist) ||
@@ -107,14 +108,33 @@ class ArtistViewModel(application: Application) : AndroidViewModel(application) 
                         .distinctBy { it.lyricsKey }
                         .filterNot { it.lyricsKey in libKeys }
 
-                    TrackRanker.rank(combined, cleanName).take(20)
-                }
-            }.getOrDefault(emptyList())
+                    val onlineAlbums = try {
+                        container.registry.searchAlbums(
+                            query = cleanName,
+                            limit = 12,
+                            timeoutMs = 8_000,
+                        )
+                    } catch (_: Exception) {
+                        emptyList()
+                    }.filter { album ->
+                        val normAlbumArtist = TrackKeys.normalize(album.artist)
+                        normAlbumArtist.contains(normTarget) || normTarget.contains(normAlbumArtist) ||
+                            TrackKeys.normalize(album.title).contains(normTarget)
+                    }
 
+                    TrackRanker.rank(combined, cleanName).take(24) to onlineAlbums
+                }
+            }.getOrDefault(emptyList<Track>() to emptyList())
+
+            val online = onlineData.first
+            val mergedAlbums = (albums + onlineData.second).distinctBy { it.key }
             _state.value = _state.value.copy(
                 loadingOnline = false,
+                albums = mergedAlbums,
                 onlineTracks = online,
-                artworkUri = _state.value.artworkUri ?: online.firstNotNullOfOrNull { it.artworkUri },
+                artworkUri = _state.value.artworkUri
+                    ?: online.firstNotNullOfOrNull { it.artworkUri }
+                    ?: mergedAlbums.firstNotNullOfOrNull { it.artworkUri },
             )
         }
     }

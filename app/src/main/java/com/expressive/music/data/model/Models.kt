@@ -53,8 +53,10 @@ data class Album(
 
 data class Artist(
     val name: String,
-    val trackCount: Int,
+    val trackCount: Int = 0,
     val artworkUri: String? = null,
+    val sourceId: String = "",
+    val sourceName: String = "",
 )
 
 data class Playlist(

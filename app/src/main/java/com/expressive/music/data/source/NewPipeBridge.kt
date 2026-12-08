@@ -1,6 +1,7 @@
 package com.expressive.music.data.source
 
 import com.expressive.music.data.model.Album
+import com.expressive.music.data.model.Artist
 import com.expressive.music.data.model.Track
 import com.expressive.music.data.net.Http
 import kotlinx.coroutines.Dispatchers
@@ -9,6 +10,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.channel.ChannelInfoItem
 import org.schabi.newpipe.extractor.StreamingService
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request as NpRequest
@@ -21,6 +23,7 @@ import org.schabi.newpipe.extractor.playlist.PlaylistInfo
 import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -85,9 +88,69 @@ object NewPipeBridge {
     suspend fun searchSoundCloud(query: String, limit: Int = 15): List<Track> = withContext(Dispatchers.IO) {
         ensureInitialized()
         if (query.isBlank()) return@withContext emptyList()
-        runCatching {
-            searchService(ServiceList.SoundCloud, query, listOf("tracks"), limit)
-        }.getOrDefault(emptyList())
+
+        var lastError: Throwable? = null
+        // Фильтр tracks иногда ломается после изменений SoundCloud; пустой
+        // фильтр — второй шанс получить обычную выдачу.
+        for (filters in listOf(listOf("tracks"), emptyList())) {
+            val found = try {
+                searchService(ServiceList.SoundCloud, query, filters, limit)
+            } catch (error: Throwable) {
+                lastError = error
+                SearchDiagnostics.record(
+                    sourceId = "soundcloud",
+                    sourceTitle = "SoundCloud",
+                    stage = "newpipe" + if (filters.isEmpty()) "-all" else "-tracks",
+                    status = "error",
+                    message = SearchDiagnostics.errorText(error),
+                )
+                emptyList()
+            }
+            if (found.isNotEmpty()) return@withContext found
+        }
+
+        if (lastError != null) {
+            throw IOException("SoundCloud NewPipe: ${lastError.message}", lastError)
+        }
+        emptyList()
+    }
+
+    suspend fun searchSoundCloudArtists(query: String, limit: Int = 10): List<Artist> = withContext(Dispatchers.IO) {
+        ensureInitialized()
+        if (query.isBlank()) return@withContext emptyList()
+
+        for (filters in listOf(listOf("users"), emptyList())) {
+            val artists = try {
+                val handler = ServiceList.SoundCloud.searchQHFactory.fromQuery(query, filters, "")
+                val info = SearchInfo.getInfo(ServiceList.SoundCloud, handler)
+                info.relatedItems
+                    .filterIsInstance<ChannelInfoItem>()
+                    .take(limit)
+                    .mapNotNull { item ->
+                        val name = item.name?.trim()?.takeIf { it.isNotBlank() }
+                            ?: return@mapNotNull null
+                        Artist(
+                            name = cleanArtist(name),
+                            artworkUri = hiResThumbnail(
+                                item.thumbnails.maxByOrNull { it.width }?.url,
+                            ),
+                            sourceId = "soundcloud",
+                            sourceName = "SoundCloud",
+                        )
+                    }
+            } catch (error: Throwable) {
+                SearchDiagnostics.record(
+                    sourceId = "soundcloud",
+                    sourceTitle = "SoundCloud",
+                    stage = "newpipe-artists",
+                    status = "error",
+                    message = SearchDiagnostics.errorText(error),
+                )
+                emptyList()
+            }
+            if (artists.isNotEmpty()) return@withContext artists
+        }
+        emptyList()
     }
 
     /**

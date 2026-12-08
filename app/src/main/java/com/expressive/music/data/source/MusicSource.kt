@@ -1,8 +1,11 @@
 package com.expressive.music.data.source
 
+import android.os.SystemClock
 import com.expressive.music.data.model.Album
+import com.expressive.music.data.model.Artist
 import com.expressive.music.data.model.SearchGroup
 import com.expressive.music.data.model.Track
+import com.expressive.music.data.model.TrackKeys
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -35,6 +38,9 @@ interface MusicSource {
     /** Треки альбома по ключу вида `sourceId|opaqueId`. */
     suspend fun albumTracks(albumKey: String): List<Track> = emptyList()
 
+    /** Поиск исполнителей/артистов. */
+    suspend fun searchArtists(query: String, limit: Int = 10): List<Artist> = emptyList()
+
     /** Источник доступен прямо сейчас (например, локальные файлы без разрешения). */
     val isAvailable: Boolean get() = true
 }
@@ -66,17 +72,36 @@ class SourceRegistry(private val sources: List<MusicSource>) {
         val found = coroutineScope {
             targets.map { source ->
                 async {
+                    val started = SystemClock.elapsedRealtime()
+                    var failure: Exception? = null
                     val albums = withTimeoutOrNull(timeoutMs) {
                         try {
                             source.searchAlbums(query, limit)
                         } catch (e: CancellationException) {
                             throw e
-                        } catch (_: Exception) {
+                        } catch (e: Exception) {
+                            failure = e
                             emptyList()
                         }
-                    }.orEmpty()
+                    }
                     currentCoroutineContext().ensureActive()
-                    albums
+                    val elapsed = SystemClock.elapsedRealtime() - started
+                    val status = when {
+                        albums == null -> "timeout"
+                        failure != null -> "error"
+                        albums.isEmpty() -> "empty"
+                        else -> "ok"
+                    }
+                    SearchDiagnostics.record(
+                        sourceId = source.id,
+                        sourceTitle = source.title,
+                        stage = "albums",
+                        status = status,
+                        elapsedMs = elapsed,
+                        resultCount = albums?.size ?: 0,
+                        message = failure?.let(SearchDiagnostics::errorText),
+                    )
+                    albums.orEmpty()
                 }
             }.awaitAll().flatten()
         }
@@ -89,6 +114,95 @@ class SourceRegistry(private val sources: List<MusicSource>) {
                     .thenBy { it.title.lowercase() },
             )
             .take(limit)
+    }
+
+    suspend fun searchArtists(
+        query: String,
+        sourceId: String? = null,
+        limit: Int = 10,
+        timeoutMs: Long = 15_000,
+    ): List<Artist> {
+        val targets = sources.filter { it.isAvailable && (sourceId == null || sourceId == it.id) }
+        if (query.isBlank() || targets.isEmpty()) return emptyList()
+
+        val found = coroutineScope {
+            targets.map { source ->
+                async {
+                    val started = SystemClock.elapsedRealtime()
+                    var failure: Exception? = null
+                    val artists = withTimeoutOrNull(timeoutMs) {
+                        try {
+                            source.searchArtists(query, limit)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            failure = e
+                            emptyList()
+                        }
+                    }
+                    currentCoroutineContext().ensureActive()
+                    val elapsed = SystemClock.elapsedRealtime() - started
+                    val status = when {
+                        artists == null -> "timeout"
+                        failure != null -> "error"
+                        artists.isEmpty() -> "empty"
+                        else -> "ok"
+                    }
+                    SearchDiagnostics.record(
+                        sourceId = source.id,
+                        sourceTitle = source.title,
+                        stage = "artists",
+                        status = status,
+                        elapsedMs = elapsed,
+                        resultCount = artists?.size ?: 0,
+                        message = failure?.let(SearchDiagnostics::errorText),
+                    )
+                    artists.orEmpty()
+                }
+            }.awaitAll().flatten()
+        }
+
+        val merged = LinkedHashMap<String, Artist>()
+        found.forEach { artist ->
+            val key = TrackKeys.normalize(artist.name)
+            if (key.isBlank()) return@forEach
+            val previous = merged[key]
+            if (previous == null) {
+                merged[key] = artist
+            } else {
+                val sourcesJoined = listOf(previous.sourceName, artist.sourceName)
+                    .flatMap { it.split(" · ") }
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .joinToString(" · ")
+                merged[key] = previous.copy(
+                    trackCount = maxOf(previous.trackCount, artist.trackCount),
+                    artworkUri = previous.artworkUri ?: artist.artworkUri,
+                    sourceName = sourcesJoined,
+                )
+            }
+        }
+
+        return merged.values
+            .sortedWith(
+                compareByDescending<Artist> { artistScore(it, query) }
+                    .thenBy { it.name.lowercase() },
+            )
+            .take(limit)
+    }
+
+    private fun artistScore(artist: Artist, query: String): Int {
+        val q = query.trim().lowercase()
+        if (q.isBlank()) return 0
+        val name = artist.name.lowercase()
+        var score = 0
+        if (name == q) score += 160
+        if (name.startsWith(q)) score += 70
+        if (name.contains(q)) score += 45
+        if (q.split(' ').all { it.isBlank() || name.contains(it) }) score += 20
+        score += artist.trackCount.coerceAtMost(50)
+        return score
     }
 
     suspend fun albumTracks(albumKey: String, timeoutMs: Long = 30_000): List<Track> {
@@ -127,16 +241,36 @@ class SourceRegistry(private val sources: List<MusicSource>) {
         return coroutineScope {
             targets.map { source ->
                 async {
+                    val started = SystemClock.elapsedRealtime()
+                    var failure: Exception? = null
                     val tracks = withTimeoutOrNull(timeoutMs) {
                         try {
                             source.search(query, limit)
                         } catch (e: CancellationException) {
                             throw e
-                        } catch (_: Exception) {
+                        } catch (e: Exception) {
+                            failure = e
                             emptyList()
                         }
                     }
                     currentCoroutineContext().ensureActive()
+                    val elapsed = SystemClock.elapsedRealtime() - started
+                    val status = when {
+                        tracks == null -> "timeout"
+                        failure != null -> "error"
+                        tracks.isEmpty() -> "empty"
+                        else -> "ok"
+                    }
+                    SearchDiagnostics.record(
+                        sourceId = source.id,
+                        sourceTitle = source.title,
+                        stage = "tracks",
+                        status = status,
+                        elapsedMs = elapsed,
+                        resultCount = tracks?.size ?: 0,
+                        message = failure?.let(SearchDiagnostics::errorText)
+                            ?: if (tracks == null) "нет ответа за ${timeoutMs} мс" else null,
+                    )
                     val ranked = tracks?.let { found ->
                         runCatching { TrackRanker.rank(found, query, limit) }
                             .getOrDefault(found.take(limit))
@@ -145,7 +279,11 @@ class SourceRegistry(private val sources: List<MusicSource>) {
                         sourceId = source.id,
                         sourceTitle = source.title,
                         tracks = ranked,
-                        error = if (tracks == null) "timeout" else null,
+                        error = when {
+                            failure != null -> failure?.message ?: "Ошибка источника"
+                            tracks == null -> "timeout"
+                            else -> null
+                        },
                     )
                 }
             }.awaitAll().filterNot { it.isEmpty }.let { groups ->

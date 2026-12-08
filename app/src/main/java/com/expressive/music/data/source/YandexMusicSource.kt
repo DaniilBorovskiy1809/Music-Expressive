@@ -1,6 +1,7 @@
 package com.expressive.music.data.source
 
 import com.expressive.music.data.model.Album
+import com.expressive.music.data.model.Artist
 import com.expressive.music.data.model.Track
 import com.expressive.music.data.net.Http
 import kotlinx.coroutines.Dispatchers
@@ -76,57 +77,84 @@ class YandexMusicSource : MusicSource {
     override val id: String = SOURCE_ID
     override val title: String = SOURCE_TITLE
 
-    override suspend fun search(query: String, limit: Int): List<Track> = withContext(Dispatchers.IO) {
-        if (query.isBlank()) return@withContext emptyList()
-
-        val url = "$BASE/search".toHttpUrlOrNull()
-            ?.newBuilder()
-            ?.addQueryParameter("text", query)
-            ?.addQueryParameter("nocorrect", "false")
-            ?.addQueryParameter("type", "all")
-            ?.addQueryParameter("page", "0")
-            ?.addQueryParameter("playlist-in-best", "true")
-            ?.build()
-            ?.toString()
-            ?: return@withContext emptyList()
-
-        val body = runCatching { Http.bodyString(url, baseHeaders(token = null)) }.getOrNull()
-            ?: return@withContext emptyList()
-        val result = resultOf(body) as? JsonObject ?: return@withContext emptyList()
-        val items = (result["tracks"] as? JsonObject)?.get("results") as? JsonArray
-            ?: return@withContext emptyList()
-
-        items.filterIsInstance<JsonObject>()
-            .take(limit)
-            .mapNotNull(::parseTrack)
-    }
+    override suspend fun search(query: String, limit: Int): List<Track> =
+        searchBundle(query).tracks.take(limit)
 
     override suspend fun searchAlbums(query: String, limit: Int): List<Album> =
+        searchBundle(query).albums.take(limit)
+
+    override suspend fun searchArtists(query: String, limit: Int): List<Artist> =
+        searchBundle(query).artists.take(limit)
+
+    private data class YandexSearchBundle(
+        val tracks: List<Track>,
+        val albums: List<Album>,
+        val artists: List<Artist>,
+    )
+
+    private val searchCache = ConcurrentHashMap<String, Pair<YandexSearchBundle, Long>>()
+    private val searchCacheTtlMs = 2 * 60 * 1000L
+
+    /**
+     * Один запрос `type=all` отдаёт и треки, и альбомы, и исполнителей.
+     * Раньше мы читали только `tracks.results`, поэтому «полный» поиск
+     * Яндекса на самом деле был поиском одних треков.
+     */
+    private suspend fun searchBundle(query: String): YandexSearchBundle =
         withContext(Dispatchers.IO) {
-            if (query.isBlank()) return@withContext emptyList()
+            if (query.isBlank()) return@withContext YandexSearchBundle(emptyList(), emptyList(), emptyList())
+
+            val cacheKey = query.trim().lowercase()
+            val now = System.currentTimeMillis()
+            searchCache[cacheKey]?.let { (bundle, savedAt) ->
+                if (now - savedAt < searchCacheTtlMs) return@withContext bundle
+            }
+
             val url = "$BASE/search".toHttpUrlOrNull()
                 ?.newBuilder()
                 ?.addQueryParameter("text", query)
-                ?.addQueryParameter("type", "album")
+                ?.addQueryParameter("nocorrect", "false")
+                ?.addQueryParameter("type", "all")
                 ?.addQueryParameter("page", "0")
+                ?.addQueryParameter("playlist-in-best", "true")
                 ?.build()
                 ?.toString()
-                ?: return@withContext emptyList()
+                ?: return@withContext YandexSearchBundle(emptyList(), emptyList(), emptyList())
 
-            val body = runCatching { Http.bodyString(url, baseHeaders(token = null)) }.getOrNull()
-                ?: return@withContext emptyList()
-            val result = resultOf(body) as? JsonObject ?: return@withContext emptyList()
-            val albumsNode = result["albums"]
-            val items = when (albumsNode) {
-                is JsonObject -> albumsNode["results"] as? JsonArray
-                is JsonArray -> albumsNode
-                else -> null
-            } ?: return@withContext emptyList()
+            val body = Http.bodyString(url, baseHeaders(token = null))
+            val result = resultOf(body) as? JsonObject
+                ?: return@withContext YandexSearchBundle(emptyList(), emptyList(), emptyList())
 
-            items.filterIsInstance<JsonObject>()
-                .take(limit)
-                .mapNotNull(::parseAlbum)
+            fun results(node: String): List<JsonObject> {
+                val container = result[node] as? JsonObject ?: return emptyList()
+                val array = container["results"] as? JsonArray ?: return emptyList()
+                return array.filterIsInstance<JsonObject>()
+            }
+
+            val tracks = results("tracks").mapNotNull(::parseTrack)
+            val albums = results("albums").mapNotNull(::parseAlbum)
+            val artists = results("artists").mapNotNull(::parseArtist)
+            val bundle = YandexSearchBundle(tracks, albums, artists)
+            searchCache[cacheKey] = bundle to now
+            bundle
         }
+
+    private fun parseArtist(item: JsonObject): Artist? {
+        val name = item.str("name")?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        val coverUri = (item["cover"] as? JsonObject)?.str("uri")
+            ?: (item["ogImage"] as? JsonPrimitive)?.contentOrNull
+        val artwork = coverUri
+            ?.replace("%%", "600x600")
+            ?.let { if (it.startsWith("http")) it else "https://$it" }
+        val trackCount = ((item["counts"] as? JsonObject)?.longVal("tracks") ?: 0L).toInt()
+        return Artist(
+            name = name,
+            trackCount = trackCount,
+            artworkUri = artwork,
+            sourceId = SOURCE_ID,
+            sourceName = SOURCE_TITLE,
+        )
+    }
 
     override suspend fun albumTracks(albumKey: String): List<Track> = withContext(Dispatchers.IO) {
         val albumId = albumKey.substringAfter('|', albumKey).substringBefore('|').trim()

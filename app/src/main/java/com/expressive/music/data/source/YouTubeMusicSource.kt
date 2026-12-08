@@ -1,6 +1,7 @@
 package com.expressive.music.data.source
 
 import com.expressive.music.data.model.Album
+import com.expressive.music.data.model.Artist
 import com.expressive.music.data.model.Track
 import com.expressive.music.data.net.Http
 import kotlinx.coroutines.async
@@ -18,6 +19,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Надёжный поиск и воспроизведение ПОЛНЫХ треков:
@@ -78,6 +80,11 @@ class YouTubeMusicSource : MusicSource {
         return NewPipeBridge.searchAlbums(id, query, limit)
     }
 
+    override suspend fun searchArtists(query: String, limit: Int): List<Artist> {
+        if (query.isBlank()) return emptyList()
+        return runCatching { ytmSearch(query).artists.take(limit) }.getOrDefault(emptyList())
+    }
+
     override suspend fun albumTracks(albumKey: String): List<Track> {
         val opaque = albumKey.substringAfter('|', "").trim()
         if (opaque.isBlank()) return emptyList()
@@ -135,7 +142,11 @@ class YouTubeMusicSource : MusicSource {
     private data class YtmSearchResult(
         val tracks: List<Track>,
         val albums: List<Album>,
+        val artists: List<Artist>,
     )
+
+    private val ytmSearchCache = ConcurrentHashMap<String, Pair<YtmSearchResult, Long>>()
+    private const val YTM_SEARCH_TTL_MS = 2 * 60 * 1000L
 
     private val ytmContext = """
         "context": {
@@ -149,20 +160,41 @@ class YouTubeMusicSource : MusicSource {
     """.trimIndent()
 
     private suspend fun ytmSearch(query: String): YtmSearchResult {
+        val cacheKey = query.trim().lowercase()
+        val now = System.currentTimeMillis()
+        ytmSearchCache[cacheKey]?.let { (result, savedAt) ->
+            if (now - savedAt < YTM_SEARCH_TTL_MS) return result
+        }
+
         val payload = """{ $ytmContext, "query": ${JsonPrimitive(query)} }"""
-        val root = ytmPost("search", payload) ?: return YtmSearchResult(emptyList(), emptyList())
+        val root = ytmPost("search", payload)
+            ?: return YtmSearchResult(emptyList(), emptyList(), emptyList())
 
         val tracks = LinkedHashMap<String, Track>()
         val albums = LinkedHashMap<String, Album>()
+        val artists = LinkedHashMap<String, Artist>()
         walkYtm(root) { obj ->
             (obj["musicResponsiveListItemRenderer"] as? JsonObject)?.let { renderer ->
                 parseYtmTrack(renderer)?.let { tracks.putIfAbsent(it.id, it) }
             }
             (obj["musicTwoRowItemRenderer"] as? JsonObject)?.let { renderer ->
-                parseYtmAlbum(renderer)?.let { albums.putIfAbsent(it.key, it) }
+                val album = parseYtmAlbum(renderer)
+                if (album != null) {
+                    albums.putIfAbsent(album.key, album)
+                } else {
+                    parseYtmArtist(renderer)?.let { artist ->
+                        artists.putIfAbsent(artist.name.lowercase(), artist)
+                    }
+                }
             }
         }
-        return YtmSearchResult(tracks.values.toList(), albums.values.toList())
+        val result = YtmSearchResult(
+            tracks = tracks.values.toList(),
+            albums = albums.values.toList(),
+            artists = artists.values.toList(),
+        )
+        ytmSearchCache[cacheKey] = result to now
+        return result
     }
 
     private suspend fun browseYtmAlbum(albumId: String): List<Track> {
@@ -332,6 +364,33 @@ class YouTubeMusicSource : MusicSource {
         }
         return found
     }
+
+    private fun parseYtmArtist(renderer: JsonObject): Artist? {
+        val browseId = ((renderer["navigationEndpoint"] as? JsonObject)
+            ?.get("browseEndpoint") as? JsonObject)?.str("browseId")
+            ?: return null
+        if (!isYtmArtistId(browseId)) return null
+        val name = extractRunsText(renderer["title"])?.trim()?.takeIf { it.isNotBlank() }
+            ?: return null
+        val subtitle = extractRunsText(renderer["subtitle"]).orEmpty()
+        val trackCount = Regex("""(\d[\d\s]*)\s*(трек|song|пес|track)""", RegexOption.IGNORE_CASE)
+            .find(subtitle)
+            ?.groupValues?.getOrNull(1)
+            ?.replace(" ", "")
+            ?.toIntOrNull()
+            ?: 0
+        return Artist(
+            name = name,
+            trackCount = trackCount,
+            artworkUri = hiResYtmArtwork(findYtmArtwork(renderer)),
+            sourceId = id,
+            sourceName = title,
+        )
+    }
+
+    private fun isYtmArtistId(value: String): Boolean =
+        value.startsWith("UC", ignoreCase = true) ||
+            value.startsWith("MPTR", ignoreCase = true)
 
     private fun isYtmAlbumId(value: String): Boolean =
         value.startsWith("MPRE", ignoreCase = true) ||
