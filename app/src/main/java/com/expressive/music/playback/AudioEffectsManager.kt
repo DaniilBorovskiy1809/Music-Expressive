@@ -17,8 +17,13 @@ enum class EqPreset(
     ROCK("rock", "Рок", intArrayOf(520, 240, -120, 340, 520)),
     ELECTRONIC("electronic", "Электро", intArrayOf(580, 280, -60, 280, 520)),
     VOCAL("vocal", "Вокал", intArrayOf(-180, 180, 520, 400, 120)),
-    CUSTOM("custom", "Свои", IntArray(0)),
+    CUSTOM("custom", "Свои", intArrayOf(0, 0, 0, 0, 0)),
     ;
+
+    /** Совместимый псевдоним для тестов/старых настроек. */
+    val gainsPermille: IntArray get() = gainsMb
+
+    val isCustom: Boolean get() = this == CUSTOM
 
     companion object {
         fun fromId(id: String?): EqPreset = entries.firstOrNull { it.id == id } ?: FLAT
@@ -63,7 +68,7 @@ object AudioEffectsManager {
 
     @Synchronized
     fun setPreset(preset: EqPreset) {
-        if (preset.gainsMb.size == BAND_COUNT) {
+        if (!preset.isCustom && preset.gainsMb.size == BAND_COUNT) {
             bandLevelsMb = preset.gainsMb.copyOf()
         }
         applyCurrent()

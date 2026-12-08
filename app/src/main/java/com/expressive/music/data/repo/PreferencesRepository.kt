@@ -395,11 +395,13 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setEqPreset(preset: EqPreset) {
         AudioEffectsManager.setPreset(preset)
-        if (preset.gainsMb.size == 5) AudioEffectsManager.setBandLevels(preset.gainsMb)
+        if (!preset.isCustom && preset.gainsMb.size == 5) AudioEffectsManager.setBandLevels(preset.gainsMb)
         runCatching {
             context.settingsStore.edit { prefs ->
                 prefs[keyEqPreset] = preset.id
-                if (preset.gainsMb.size == 5) prefs[keyEqBands] = encodeEqBands(preset.gainsMb)
+                if (!preset.isCustom && preset.gainsMb.size == 5) {
+                    prefs[keyEqBands] = encodeEqBands(preset.gainsMb)
+                }
             }
         }
     }
