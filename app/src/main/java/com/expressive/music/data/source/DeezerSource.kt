@@ -3,11 +3,18 @@ package com.expressive.music.data.source
 import android.net.Uri
 import com.expressive.music.data.model.Album
 import com.expressive.music.data.model.Track
-import com.expressive.music.data.net.Http
+import com.expressive.music.data.net.ApiServices
+import com.expressive.music.data.net.garr
+import com.expressive.music.data.net.gbool
+import com.expressive.music.data.net.gint
+import com.expressive.music.data.net.glong
+import com.expressive.music.data.net.gobj
+import com.expressive.music.data.net.gobjects
+import com.expressive.music.data.net.gstr
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 
 /** Сессионные данные Deezer, которые настройки обновляют из DataStore. */
@@ -22,8 +29,8 @@ object DeezerSession {
 
 /**
  * Deezer: публичный каталог для поиска и полноценное воспроизведение
- * для аккаунта с ARL-cookie. Зашифрованные BF_CBC_STRIPE потоки
- * расшифровываются в [com.expressive.music.playback.DeezerDataSource].
+ * для аккаунта с ARL-cookie. REST-слой — Retrofit2 + Gson, а зашифрованные
+ * BF_CBC_STRIPE потоки расшифровываются в [com.expressive.music.playback.DeezerDataSource].
  */
 class DeezerSource : MusicSource {
 
@@ -33,42 +40,33 @@ class DeezerSource : MusicSource {
     override suspend fun search(query: String, limit: Int): List<Track> =
         withContext(Dispatchers.IO) {
             if (query.isBlank()) return@withContext emptyList()
-            val url = "https://api.deezer.com/search/track" +
-                "?q=${Uri.encode(query)}&limit=${limit.coerceIn(1, 50)}"
-            val body = runCatching { Http.bodyString(url, browserHeaders()) }.getOrNull()
-                ?: return@withContext emptyList()
-            val data = runCatching { JSONObject(body).optJSONArray("data") }.getOrNull()
-                ?: return@withContext emptyList()
-            (0 until data.length()).mapNotNull { index ->
-                data.optJSONObject(index)?.let(::parseTrack)
-            }
+            val root = runCatching {
+                ApiServices.deezer.searchTracks(query, limit.coerceIn(1, 50))
+            }.getOrNull() ?: return@withContext emptyList()
+            root.garr("data")?.gobjects().orEmpty().mapNotNull(::parseTrack)
         }
 
     override suspend fun searchAlbums(query: String, limit: Int): List<Album> =
         withContext(Dispatchers.IO) {
             if (query.isBlank()) return@withContext emptyList()
-            val url = "https://api.deezer.com/search/album" +
-                "?q=${Uri.encode(query)}&limit=${limit.coerceIn(1, 50)}"
-            val body = runCatching { Http.bodyString(url, browserHeaders()) }.getOrNull()
-                ?: return@withContext emptyList()
-            val data = runCatching { JSONObject(body).optJSONArray("data") }.getOrNull()
-                ?: return@withContext emptyList()
-            (0 until data.length()).mapNotNull { index ->
-                val album = data.optJSONObject(index) ?: return@mapNotNull null
-                val albumId = album.optString("id").takeIf { it.isNotBlank() }
+            val root = runCatching {
+                ApiServices.deezer.searchAlbums(query, limit.coerceIn(1, 50))
+            }.getOrNull() ?: return@withContext emptyList()
+            root.garr("data")?.gobjects().orEmpty().mapNotNull { album ->
+                val albumId = album.gstr("id")?.takeIf { it.isNotBlank() }
                     ?: return@mapNotNull null
-                val title = album.optString("title").takeIf { it.isNotBlank() }
+                val title = album.gstr("title")?.takeIf { it.isNotBlank() }
                     ?: return@mapNotNull null
                 Album(
                     key = "$SOURCE_ID|$albumId",
                     title = title,
-                    artist = album.optJSONObject("artist")?.optString("name")
+                    artist = album.gobj("artist")?.gstr("name")
                         ?.takeIf { it.isNotBlank() } ?: "Deezer",
-                    artworkUri = album.optString("cover_xl")
-                        .ifBlank { album.optString("cover_big") }
-                        .ifBlank { album.optString("cover_medium") }
-                        .takeIf { it.isNotBlank() },
-                    trackCount = album.optInt("nb_tracks", 0),
+                    artworkUri = album.gstr("cover_xl")
+                        ?.ifBlank { album?.gstr("cover_big").orEmpty() }
+                        ?.ifBlank { album?.gstr("cover_medium").orEmpty() }
+                        ?.takeIf { it.isNotBlank() },
+                    trackCount = album.gint("nb_tracks") ?: 0,
                     sourceId = SOURCE_ID,
                     sourceName = SOURCE_TITLE,
                 )
@@ -79,28 +77,17 @@ class DeezerSource : MusicSource {
         withContext(Dispatchers.IO) {
             val albumId = albumKey.substringAfter('|', "").takeIf { it.isNotBlank() }
                 ?: return@withContext emptyList()
-            val albumBody = runCatching {
-                Http.bodyString("https://api.deezer.com/album/$albumId", browserHeaders())
-            }.getOrNull()
-            val album = albumBody?.let { runCatching { JSONObject(it) }.getOrNull() }
-            val albumTitle = album?.optString("title")?.takeIf { it.isNotBlank() }
-            val albumArtist = album?.optJSONObject("artist")?.optString("name")
+            val album = runCatching { ApiServices.deezer.album(albumId) }.getOrNull()
+            val albumTitle = album?.gstr("title")?.takeIf { it.isNotBlank() }
+            val albumArtist = album?.gobj("artist")?.gstr("name")?.takeIf { it.isNotBlank() }
+            val albumCover = album?.gstr("cover_xl")
+                ?.ifBlank { album?.gstr("cover_big").orEmpty() }
+                ?.ifBlank { album?.gstr("cover_medium").orEmpty() }
                 ?.takeIf { it.isNotBlank() }
-            val albumCover = album?.optString("cover_xl")
-                ?.ifBlank { album?.optString("cover_big").orEmpty() }
-                ?.ifBlank { album?.optString("cover_medium").orEmpty() }
-                ?.takeIf { it.isNotBlank() }
-            val body = runCatching {
-                Http.bodyString(
-                    "https://api.deezer.com/album/$albumId/tracks?limit=200",
-                    browserHeaders(),
-                )
-            }.getOrNull() ?: return@withContext emptyList()
-            val data = runCatching { JSONObject(body).optJSONArray("data") }.getOrNull()
+            val root = runCatching { ApiServices.deezer.albumTracks(albumId, 200) }.getOrNull()
                 ?: return@withContext emptyList()
-            (0 until data.length()).mapNotNull { index ->
-                val parsed = data.optJSONObject(index)?.let(::parseTrack)
-                    ?: return@mapNotNull null
+            root.garr("data")?.gobjects().orEmpty().mapNotNull { item ->
+                val parsed = parseTrack(item) ?: return@mapNotNull null
                 parsed.copy(
                     album = parsed.album ?: albumTitle,
                     artist = parsed.artist.ifBlank { albumArtist.orEmpty() },
@@ -114,33 +101,29 @@ class DeezerSource : MusicSource {
         val trackId = Regex("""deezer\.com/(?:[a-z]{2}/)?track/(\d+)""")
             .find(url)?.groupValues?.getOrNull(1)
             ?: return@withContext emptyList()
-        val body = runCatching {
-            Http.bodyString("https://api.deezer.com/track/$trackId", browserHeaders())
-        }.getOrNull() ?: return@withContext emptyList()
-        runCatching { JSONObject(body) }.getOrNull()?.let(::parseTrack)?.let(::listOf)
-            .orEmpty()
+        val item = runCatching { ApiServices.deezer.track(trackId) }.getOrNull()
+            ?: return@withContext emptyList()
+        parseTrack(item)?.let(::listOf).orEmpty()
     }
 
-    private fun parseTrack(track: JSONObject): Track? {
-        val id = track.optString("id").takeIf { it.isNotBlank() } ?: return null
-        if (track.has("readable") && !track.optBoolean("readable", true)) return null
-        val album = track.optJSONObject("album")
-        val artist = track.optJSONObject("artist")?.optString("name")
-            ?.takeIf { it.isNotBlank() }
-            ?: track.optString("artist").takeIf { it.isNotBlank() }
+    private fun parseTrack(track: JsonObject): Track? {
+        val id = track.gstr("id")?.takeIf { it.isNotBlank() } ?: return null
+        if (track.keySet().contains("readable") && track.gbool("readable") == false) return null
+        val album = track.gobj("album")
+        val artist = album?.gobj("artist")?.gstr("name")?.takeIf { it.isNotBlank() }
+            ?: track.gstr("artist")?.takeIf { it.isNotBlank() }
             ?: ""
         return Track(
             id = "$SOURCE_ID:$id",
-            title = track.optString("title").ifBlank { "Без названия" },
+            title = track.gstr("title")?.takeIf { it.isNotBlank() } ?: "Без названия",
             artist = artist,
-            album = album?.optString("title")?.takeIf { it.isNotBlank() },
-            albumKey = album?.optString("id")?.takeIf { it.isNotBlank() }
+            album = album?.gstr("title")?.takeIf { it.isNotBlank() },
+            albumKey = album?.gstr("id")?.takeIf { it.isNotBlank() }
                 ?.let { "$SOURCE_ID|$it" },
-            durationMs = track.optLong("duration", 0L)
-                .takeIf { it > 0 }?.times(1_000L),
-            artworkUri = album?.optString("cover_xl")
-                ?.ifBlank { album?.optString("cover_big").orEmpty() }
-                ?.ifBlank { album?.optString("cover_medium").orEmpty() }
+            durationMs = track.glong("duration")?.takeIf { it > 0 }?.times(1_000L),
+            artworkUri = album?.gstr("cover_xl")
+                ?.ifBlank { album?.gstr("cover_big").orEmpty() }
+                ?.ifBlank { album?.gstr("cover_medium").orEmpty() }
                 ?.takeIf { it.isNotBlank() },
             playbackUri = PREFIX + id,
             sourceId = SOURCE_ID,
@@ -164,19 +147,10 @@ class DeezerSource : MusicSource {
     private suspend fun login(arl: String): Session {
         val arlHash = arl.hashCode()
         session?.takeIf { it.arlHash == arlHash }?.let { return it }
-        val text = gw(
-            method = "deezer.getUserData",
-            args = JSONObject(),
-            apiToken = null,
-            arl = arl,
-        )
-        val results = JSONObject(text).optJSONObject("results")
+        val results = gw("deezer.getUserData", JsonObject(), null, arl).gobj("results")
             ?: throw IllegalStateException("Deezer отклонил ARL-cookie")
-        val apiToken = results.optString("checkForm")
-        val license = results.optJSONObject("USER")
-            ?.optJSONObject("OPTIONS")
-            ?.optString("license_token")
-            .orEmpty()
+        val apiToken = results.gstr("checkForm").orEmpty()
+        val license = results.gobj("USER")?.gobj("OPTIONS")?.gstr("license_token").orEmpty()
         if (apiToken.isBlank() || license.isBlank()) {
             throw IllegalStateException("ARL недействителен или у аккаунта нет лицензии на стриминг")
         }
@@ -185,84 +159,91 @@ class DeezerSource : MusicSource {
 
     private suspend fun loadTrackToken(session: Session, id: String, arl: String): TrackToken {
         tokenCache[id]?.takeIf { it.id == id }?.let { return it }
-        val text = gw(
-            method = "song.getData",
-            args = JSONObject().put("SNG_ID", id),
-            apiToken = session.apiToken,
-            arl = arl,
+        val root = gw(
+            "song.getData",
+            JsonObject().apply { addProperty("SNG_ID", id) },
+            session.apiToken,
+            arl,
         )
-        val json = JSONObject(text)
-        val results = json.optJSONObject("results")
-            ?: json.optJSONObject("payload")
+        val results = root.gobj("results") ?: root.gobj("payload")
             ?: throw IllegalStateException("Deezer не вернул данные трека")
-        val token = results.optString("TRACK_TOKEN")
+        val token = results.gstr("TRACK_TOKEN").orEmpty()
         if (token.isBlank()) throw IllegalStateException("Deezer не вернул track token")
         return TrackToken(id, token).also { tokenCache[id] = it }
     }
 
-    private suspend fun resolveUrl(session: Session, track: TrackToken, format: String): String {
-        val body = JSONObject()
-            .put("license_token", session.licenseToken)
-            .put(
+    private suspend fun resolveMediaUrl(session: Session, track: TrackToken, format: String): String {
+        val body = JsonObject().apply {
+            addProperty("license_token", session.licenseToken)
+            add(
                 "media",
-                JSONArray().put(
-                    JSONObject()
-                        .put("type", "FULL")
-                        .put(
+                JsonArray().apply {
+                    add(JsonObject().apply {
+                        addProperty("type", "FULL")
+                        add(
                             "formats",
-                            JSONArray().put(
-                                JSONObject()
-                                    .put("cipher", "BF_CBC_STRIPE")
-                                    .put("format", format),
-                            ),
-                        ),
-                ),
+                            JsonArray().apply {
+                                add(JsonObject().apply {
+                                    addProperty("cipher", "BF_CBC_STRIPE")
+                                    addProperty("format", format)
+                                })
+                            },
+                        )
+                    })
+                },
             )
-            .put("track_tokens", JSONArray().put(track.token))
-        val (code, text) = Http.postJson(
+            add(
+                "track_tokens",
+                JsonArray().apply { add(track.token) },
+            )
+        }
+        val response = ApiServices.deezer.post(
             "https://media.deezer.com/v1/get_url",
-            body.toString(),
+            body,
             browserHeaders(),
         )
-        if (code !in 200..299) {
-            throw IllegalStateException("Deezer media ответил HTTP $code: $text")
+        val text = response.body()?.toString().orEmpty()
+        if (!response.isSuccessful) {
+            throw IllegalStateException("Deezer media ответил HTTP ${response.code()}: $text")
         }
-        val json = JSONObject(text)
-        val media = json.optJSONArray("data")
-            ?.optJSONObject(0)
-            ?.optJSONArray("media")
-            ?.optJSONObject(0)
-        val sources = media?.optJSONArray("sources")
-        for (index in 0 until (sources?.length() ?: 0)) {
-            val value = sources?.optJSONObject(index)?.optString("url").orEmpty()
-            if (value.startsWith("http")) return value
-        }
-        throw IllegalStateException("Deezer не вернул поток $format")
+        val media = response.body()
+            ?.garr("data")?.gobjects()?.firstOrNull()
+            ?.garr("media")?.gobjects()?.firstOrNull()
+        val sources = media?.garr("sources")?.gobjects().orEmpty()
+        return sources.firstNotNullOfOrNull { source ->
+            source.gstr("url")?.takeIf { it.startsWith("http") }
+        } ?: throw IllegalStateException("Deezer не вернул поток $format")
     }
 
     private suspend fun gw(
         method: String,
-        args: JSONObject,
+        args: JsonObject,
         apiToken: String?,
         arl: String,
-    ): String {
-        val url = "https://www.deezer.com/ajax/gw-light.php" +
-            "?api_version=1.0" +
-            "&api_token=${Uri.encode(apiToken ?: "null")}" +
-            "&input=3" +
-            "&method=${Uri.encode(method)}"
-        val (code, text) = Http.postJson(
+    ): JsonObject {
+        val url = Uri.parse("https://www.deezer.com/ajax/gw-light.php").buildUpon()
+            .appendQueryParameter("api_version", "1.0")
+            .appendQueryParameter("api_token", apiToken ?: "null")
+            .appendQueryParameter("input", "3")
+            .appendQueryParameter("method", method)
+            .build()
+            .toString()
+        val response = ApiServices.deezer.post(
             url,
-            args.toString(),
+            args,
             browserHeaders() + mapOf("Cookie" to "arl=$arl"),
         )
-        if (code !in 200..299) throw IllegalStateException("Deezer gateway HTTP $code")
-        val json = JSONObject(text)
-        val error = json.opt("error")
-        if (error != null && error.toString() != "[]" && error.toString() != "{}") {
-            throw IllegalStateException("Deezer gateway: $error")
+        if (!response.isSuccessful) {
+            throw IllegalStateException("Deezer gateway HTTP ${response.code()}")
         }
-        return text
+        val body = response.body() ?: throw IllegalStateException("Deezer пустой ответ")
+        if (body.keySet().contains("error")) {
+            val error = body.get("error")?.toString().orEmpty()
+            if (error.isNotBlank() && error != "[]" && error != "{}") {
+                throw IllegalStateException("Deezer gateway: $error")
+            }
+        }
+        return body
     }
 
     private suspend fun resolveStreamInternal(
@@ -286,7 +267,7 @@ class DeezerSource : MusicSource {
         }
         var lastError: Throwable? = null
         for (format in formats) {
-            val stream = runCatching { resolveUrl(session, token, format) }
+            val stream = runCatching { resolveMediaUrl(session, token, format) }
                 .onFailure { lastError = it }
                 .getOrNull() ?: continue
             val encrypted = stream.contains("/mobile/") || stream.contains("/media/")

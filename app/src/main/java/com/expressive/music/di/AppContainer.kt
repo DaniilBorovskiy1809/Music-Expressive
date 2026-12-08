@@ -42,6 +42,7 @@ class AppContainer(context: Context) {
         context = appContext,
         isEnabled = { preferences.showLocalDeviceMusicCached },
         folderUris = { preferences.localFoldersCached },
+        foldersOnly = { preferences.localFoldersOnlyCached },
     )
 
     val ytMusicSource: YouTubeMusicSource = YouTubeMusicSource()

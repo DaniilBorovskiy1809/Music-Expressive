@@ -29,6 +29,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.expressive.music.data.net.Http
+import com.expressive.music.data.source.VkMusicSource
 import kotlinx.coroutines.delay
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -104,17 +105,15 @@ fun VkLoginDialog(
 
     fun checkUrl(url: String?) {
         if (detected || url.isNullOrBlank()) return
-        val fragment = url.substringAfter('#', "")
-        val query = url.substringAfter('?', "").substringBefore('#')
-        val raw = Regex("""(?:^|&)access_token=([^&]+)""")
-            .find(fragment)
-            ?.groupValues?.getOrNull(1)
-            ?: Regex("""(?:^|&)access_token=([^&]+)""")
-                .find(query)
-                ?.groupValues?.getOrNull(1)
-        if (!raw.isNullOrBlank()) {
+        if (!VkMusicSource.isRedirectUrl(url)) return
+        val redirect = VkMusicSource.parseRedirect(url)
+        val token = redirect.token
+        if (!token.isNullOrBlank()) {
             detected = true
-            onToken(Uri.decode(raw))
+            onToken(token)
+        } else if (url.contains("cancel=")) {
+            detected = true
+            onDismiss()
         }
     }
 
@@ -125,6 +124,9 @@ fun VkLoginDialog(
                 WebView(context).apply {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
+                    settings.databaseEnabled = true
+                    settings.loadWithOverviewMode = true
+                    settings.useWideViewPort = true
                     settings.userAgentString = Http.BROWSER_USER_AGENT
                     CookieManager.getInstance().setAcceptCookie(true)
                     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
@@ -133,8 +135,9 @@ fun VkLoginDialog(
                             view: WebView?,
                             url: String?,
                         ): Boolean {
+                            val isRedirect = VkMusicSource.isRedirectUrl(url)
                             checkUrl(url)
-                            return detected
+                            return isRedirect || detected
                         }
 
                         override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
@@ -150,13 +153,7 @@ fun VkLoginDialog(
                             }
                         }
                     }
-                    loadUrl(
-                        "https://oauth.vk.com/authorize" +
-                            "?client_id=51778446" +
-                            "&scope=audio,offline" +
-                            "&redirect_uri=https://oauth.vk.com/blank.html" +
-                            "&display=mobile&response_type=token&v=5.199",
-                    )
+                    loadUrl(VkMusicSource.authUrl())
                 }
             },
         )

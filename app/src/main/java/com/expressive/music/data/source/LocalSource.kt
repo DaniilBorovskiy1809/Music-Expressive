@@ -26,19 +26,26 @@ class LocalSource(
     private val context: Context,
     private val isEnabled: () -> Boolean = { false },
     private val folderUris: () -> Set<String> = { emptySet() },
+    private val foldersOnly: () -> Boolean = { false },
 ) : MusicSource {
 
     override val id: String = "local"
     override val title: String = "Устройство"
 
     override val isAvailable: Boolean
-        get() = folderUris().isNotEmpty() || (isEnabled() && hasPermission())
+        get() = if (foldersOnly()) {
+            folderUris().isNotEmpty()
+        } else {
+            folderUris().isNotEmpty() || (isEnabled() && hasPermission())
+        }
 
     fun hasPermission(): Boolean {
         val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
         else Manifest.permission.READ_EXTERNAL_STORAGE
         return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
     }
+
+    private fun mediaStoreAllowed(): Boolean = isEnabled() && hasPermission() && !foldersOnly()
 
     fun hasFolders(): Boolean = folderUris().isNotEmpty()
 
@@ -74,7 +81,7 @@ class LocalSource(
     override suspend fun search(query: String, limit: Int): List<Track> = withContext(Dispatchers.IO) {
         if (query.isBlank()) return@withContext emptyList()
         val like = "%${query.trim()}%"
-        val media = if (isEnabled() && hasPermission()) {
+        val media = if (mediaStoreAllowed()) {
             load(
                 selection = "$selection AND (${MediaStore.Audio.Media.TITLE} LIKE ? OR " +
                     "${MediaStore.Audio.Media.ARTIST} LIKE ? OR ${MediaStore.Audio.Media.ALBUM} LIKE ?)",
@@ -109,7 +116,7 @@ class LocalSource(
 
     override suspend fun albumTracks(albumKey: String): List<Track> {
         val albumId = albumKey.removePrefix("local:").toLongOrNull()
-        if (albumId != null && isEnabled() && hasPermission()) {
+        if (albumId != null && mediaStoreAllowed()) {
             val localItems = tracksOfAlbum(albumId)
             if (localItems.isNotEmpty()) return localItems
         }
@@ -121,7 +128,7 @@ class LocalSource(
     }
 
     suspend fun recent(limit: Int = 20): List<Track> = withContext(Dispatchers.IO) {
-        val media = if (isEnabled() && hasPermission()) {
+        val media = if (mediaStoreAllowed()) {
             load(orderBy = "${MediaStore.Audio.Media.DATE_ADDED} DESC", limit = limit)
         } else {
             emptyList()
@@ -130,12 +137,12 @@ class LocalSource(
     }
 
     suspend fun all(limit: Int = 5000): List<Track> = withContext(Dispatchers.IO) {
-        val media = if (isEnabled() && hasPermission()) load(limit = limit) else emptyList()
+        val media = if (mediaStoreAllowed()) load(limit = limit) else emptyList()
         dedupe(media + folderTracks()).take(limit)
     }
 
     suspend fun byIds(ids: List<Long>): List<Track> = withContext(Dispatchers.IO) {
-        if (!isEnabled() || !hasPermission() || ids.isEmpty()) return@withContext emptyList()
+        if (!mediaStoreAllowed() || ids.isEmpty()) return@withContext emptyList()
         load(
             selection = "${MediaStore.Audio.Media._ID} IN (${ids.joinToString(",")})",
             selectionArgs = null,
@@ -144,7 +151,7 @@ class LocalSource(
     }
 
     suspend fun tracksOfAlbum(albumId: Long): List<Track> = withContext(Dispatchers.IO) {
-        if (!isEnabled() || !hasPermission()) return@withContext emptyList()
+        if (!mediaStoreAllowed()) return@withContext emptyList()
         load(
             selection = "$selection AND ${MediaStore.Audio.Media.ALBUM_ID} = ?",
             selectionArgs = selectionArgs + albumId.toString(),

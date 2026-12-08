@@ -94,12 +94,10 @@ object Http {
     }
 
     suspend fun bodyString(url: String, headers: Map<String, String> = emptyMap()): String {
-        val request = Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
-        newCall(request).use { response ->
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code} для $url")
-            val body = response.body ?: throw IOException("Пустой ответ от $url")
-            return body.string()
-        }
+        val response = NetworkModule.raw.get(url, headers)
+        if (!response.isSuccessful) throw IOException("HTTP ${response.code()} для $url")
+        val body = response.body() ?: throw IOException("Пустой ответ от $url")
+        return body.use { it.string() }
     }
 
     /** POST с повторяющимися полями формы (например, `track-ids` у Яндекс Музыки). */
@@ -111,14 +109,8 @@ object Http {
         val form = FormBody.Builder().apply {
             fields.forEach { (key, value) -> add(key, value) }
         }.build()
-        val request = Request.Builder()
-            .url(url)
-            .post(form)
-            .apply { headers.forEach { (key, value) -> header(key, value) } }
-            .build()
-        newCall(request).use { response ->
-            return response.code to response.body?.string().orEmpty()
-        }
+        val response = NetworkModule.raw.post(url, form, headers)
+        return response.code() to (response.body()?.use { it.string() }.orEmpty())
     }
 
     suspend fun postJson(
@@ -126,35 +118,29 @@ object Http {
         jsonBody: String,
         headers: Map<String, String> = emptyMap(),
     ): Pair<Int, String> {
-        val request = Request.Builder()
-            .url(url)
-            .post(jsonBody.toRequestBody("application/json".toMediaType()))
-            .apply { headers.forEach { (key, value) -> header(key, value) } }
-            .build()
-        newCall(request).use { response ->
-            return response.code to response.body?.string().orEmpty()
-        }
+        val body = jsonBody.toRequestBody("application/json".toMediaType())
+        val response = NetworkModule.raw.post(url, body, headers)
+        return response.code() to (response.body()?.use { it.string() }.orEmpty())
     }
 
     /** Читает максимум [maxBytes] — важно для больших HTML-страниц. */
     suspend fun bodyLimited(url: String, maxBytes: Long = 2L * 1024 * 1024): String {
-        val request = Request.Builder().url(url).build()
-        newCall(request).use { response ->
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code} для $url")
-            val source = response.body?.source() ?: throw IOException("Пустой ответ от $url")
+        val response = NetworkModule.raw.get(url)
+        if (!response.isSuccessful) throw IOException("HTTP ${response.code()} для $url")
+        val body = response.body() ?: throw IOException("Пустой ответ от $url")
+        return body.use {
+            val source = it.source()
             val buffer = okio.Buffer()
             source.request(maxBytes + 1)
             buffer.write(source.buffer, minOf(maxBytes, source.buffer.size))
-            return buffer.readUtf8()
+            buffer.readUtf8()
         }
     }
 
     suspend fun bytes(url: String): ByteArray {
-        val request = Request.Builder().url(url).build()
-        newCall(request).use { response ->
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code} для $url")
-            return response.body?.bytes() ?: throw IOException("Пустой ответ от $url")
-        }
+        val response = NetworkModule.raw.get(url)
+        if (!response.isSuccessful) throw IOException("HTTP ${response.code()} для $url")
+        return response.body()?.use { it.bytes() } ?: throw IOException("Пустой ответ от $url")
     }
 
     fun isHttpUrl(value: String): Boolean =

@@ -48,8 +48,13 @@ class LibraryRepository(
                     File(path).exists()
                 }
                 uri.startsWith("content:") -> {
-                    context.contentResolver.openAssetFileDescriptor(Uri.parse(uri), "r")
-                        ?.use { true } ?: false
+                    val parsed = Uri.parse(uri)
+                    runCatching {
+                        context.contentResolver.openAssetFileDescriptor(parsed, "r")?.use { true }
+                            ?: context.contentResolver.openFileDescriptor(parsed, "r")?.use { true }
+                            ?: context.contentResolver.openInputStream(parsed)?.use { true }
+                            ?: false
+                    }.getOrDefault(false)
                 }
                 else -> false
             }

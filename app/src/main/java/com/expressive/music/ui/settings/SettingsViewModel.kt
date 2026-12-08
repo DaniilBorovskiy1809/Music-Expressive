@@ -88,6 +88,7 @@ data class SettingsUiState(
     val deezerArl: String = "",
     val vkToken: String = "",
     val localFolders: List<LocalFolderInfo> = emptyList(),
+    val localFoldersOnly: Boolean = false,
 )
 
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
@@ -215,6 +216,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     )
                 }
                 _state.value = _state.value.copy(localFolders = folders)
+            }
+        }
+        viewModelScope.launch {
+            container.preferences.localFoldersOnly.collect { enabled ->
+                _state.value = _state.value.copy(localFoldersOnly = enabled)
             }
         }
         viewModelScope.launch {
@@ -458,12 +464,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
      * для открытия во внешнем браузере.
      */
     fun startVkAuth(onUrl: (String) -> Unit) {
-        viewModelScope.launch {
-            val deviceId = container.preferences.vkDeviceIdOnce()
-            val request = com.expressive.music.data.source.VkMusicSource.createAuthRequest(deviceId)
-            container.preferences.saveVkAuthPending(request.verifier, request.state)
-            onUrl(request.url)
-        }
+        onUrl(com.expressive.music.data.source.VkMusicSource.authUrl())
     }
 
     fun addLocalFolder(uri: Uri) {
@@ -493,6 +494,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             container.preferences.setLocalFolders(next)
             container.localSource.invalidateFolders()
             _state.value = _state.value.copy(statusMessage = "Папка убрана из медиатеки")
+        }
+    }
+
+    fun setLocalFoldersOnly(enabled: Boolean) {
+        viewModelScope.launch {
+            container.preferences.setLocalFoldersOnly(enabled)
+            container.localSource.invalidateFolders()
         }
     }
 

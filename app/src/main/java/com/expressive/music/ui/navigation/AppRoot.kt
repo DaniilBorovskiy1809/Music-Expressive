@@ -114,6 +114,7 @@ fun AppRoot(
         runCatching { current.preferences.deezerArl.first() }
         runCatching { current.preferences.vkToken.first() }
         runCatching { current.preferences.localFolders.first() }
+        runCatching { current.preferences.localFoldersOnly.first() }
         runCatching { current.preferences.yandexToken.first() }
         runCatching { current.preferences.showLocalDeviceMusic.first() }
         runCatching {

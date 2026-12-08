@@ -54,6 +54,7 @@
 **Библиотека**
 - альбомы, артисты, плейлисты, избранное (Room)
 - локальные SAF-папки с рекурсивным индексом; треки группируются по артистам и альбомам
+- режим «Только выбранные папки» как в Noxio: локальная музыка без системной медиатеки
 - отдельная вкладка плейлистов Яндекс Музыки: создание, переименование, удаление и двустороннее добавление/удаление треков
 - явное «Убрать из медиатеки» для старых автоматически добавленных треков
 - загрузка треков в `Music/<папка>` через MediaStore (папку можно изменить), очередь и прогресс загрузок
@@ -64,7 +65,7 @@
 ## Стэк
 
 Kotlin · Jetpack Compose (Material 3 Expressive, динамические темы и акценты) · Navigation Compose · Media3 ExoPlayer/MediaSession ·
-Room · WorkManager · DataStore · OkHttp · kotlinx.serialization · Coil.
+Room · WorkManager · DataStore · OkHttp · Retrofit2 · Gson · kotlinx.serialization · Coil.
 
 Минимальная версия — Android 8.0 (API 26), target 35.
 

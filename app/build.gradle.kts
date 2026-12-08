@@ -20,8 +20,8 @@ android {
         applicationId = "com.expressive.music"
         minSdk = 26
         targetSdk = 35
-        versionCode = 28
-        versionName = "3.2.8"
+        versionCode = 29
+        versionName = "3.2.9"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -122,6 +122,9 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp)
+    implementation(libs.retrofit)
+    implementation(libs.retrofit.converter.gson)
+    implementation(libs.gson)
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
     implementation(libs.coil.compose)
     implementation(libs.androidx.datastore.preferences)

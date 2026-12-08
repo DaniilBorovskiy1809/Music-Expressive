@@ -99,6 +99,7 @@ class PreferencesRepository(private val context: Context) {
     private val keyVkPendingVerifier = stringPreferencesKey("vk_pending_verifier")
     private val keyVkPendingState = stringPreferencesKey("vk_pending_state")
     private val keyLocalFolders = stringSetPreferencesKey("local_folders")
+    private val keyLocalFoldersOnly = booleanPreferencesKey("local_folders_only")
     private val keyThemeMode = stringPreferencesKey("theme_mode")
     private val keyAccentPalette = stringPreferencesKey("accent_palette")
     private val keyPureBlack = booleanPreferencesKey("pure_black")
@@ -130,6 +131,10 @@ class PreferencesRepository(private val context: Context) {
 
     @Volatile
     var localFoldersCached: Set<String> = emptySet()
+        private set
+
+    @Volatile
+    var localFoldersOnlyCached: Boolean = false
         private set
 
     val lastPlayed: Flow<Track?> = context.settingsStore.data
@@ -198,6 +203,15 @@ class PreferencesRepository(private val context: Context) {
         .map { prefs ->
             val value = prefs[keyLocalFolders]?.toList()?.sorted().orEmpty()
             localFoldersCached = value.toSet()
+            value
+        }
+        .distinctUntilChanged()
+
+    /** SAF-режим: локальная музыка только из выбранных папок. */
+    val localFoldersOnly: Flow<Boolean> = context.settingsStore.data
+        .map { prefs ->
+            val value = prefs[keyLocalFoldersOnly] ?: false
+            localFoldersOnlyCached = value
             value
         }
         .distinctUntilChanged()
@@ -419,6 +433,13 @@ class PreferencesRepository(private val context: Context) {
                 if (normalized.isEmpty()) prefs.remove(keyLocalFolders)
                 else prefs[keyLocalFolders] = normalized
             }
+        }
+    }
+
+    suspend fun setLocalFoldersOnly(enabled: Boolean) {
+        localFoldersOnlyCached = enabled
+        runCatching {
+            context.settingsStore.edit { prefs -> prefs[keyLocalFoldersOnly] = enabled }
         }
     }
 

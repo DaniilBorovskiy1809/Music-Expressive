@@ -2,11 +2,12 @@ package com.expressive.music.data.lyrics
 
 import com.expressive.music.data.model.Lyrics
 import com.expressive.music.data.model.Track
-import com.expressive.music.data.net.Http
+import com.expressive.music.data.net.ApiServices
+import com.expressive.music.data.net.gobj
+import com.expressive.music.data.net.gstr
 import com.expressive.music.data.source.YandexSession
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
+import com.google.gson.JsonObject
+import com.google.gson.JsonPrimitive
 
 /**
  * Тексты из Яндекс Музыки. Официальный endpoint требует OAuth-токен,
@@ -21,10 +22,10 @@ object YandexLyricsApi {
         val trackId = rawId.substringBefore(':').substringBefore('|').trim()
         if (trackId.isBlank()) return null
 
-        val body = runCatching {
-            Http.bodyString(
-                "https://api.music.yandex.net/tracks/$trackId/lyrics",
-                mapOf(
+        val root = runCatching {
+            ApiServices.yandexLyrics.lyrics(
+                trackId = trackId,
+                headers = mapOf(
                     "Authorization" to "OAuth $token",
                     "X-Yandex-Music-Client" to "YandexMusicAndroid/24023621",
                     "Accept-Language" to "ru",
@@ -33,16 +34,14 @@ object YandexLyricsApi {
             )
         }.getOrNull() ?: return null
 
-        val root = runCatching { Http.json.parseToJsonElement(body) as? JsonObject }.getOrNull()
-            ?: return null
-        val result = root["result"]
+        val result = root.get("result")
         val text = when (result) {
-            is JsonPrimitive -> result.contentOrNull
-            is JsonObject -> result.string("lyrics")
-                ?: result.string("text")
-                ?: result.string("plainLyrics")
-                ?: result.string("syncedLyrics")
-            else -> root.string("lyrics") ?: root.string("text")
+            is JsonPrimitive -> result.asString
+            is JsonObject -> result.gstr("lyrics")
+                ?: result.gstr("text")
+                ?: result.gstr("plainLyrics")
+                ?: result.gstr("syncedLyrics")
+            else -> root.gstr("lyrics") ?: root.gstr("text")
         }?.trim()?.takeIf { it.isNotBlank() } ?: return null
 
         val synced = if (text.contains('[')) LrcParser.parse(text) else emptyList()
@@ -56,7 +55,4 @@ object YandexLyricsApi {
             source = "Яндекс Музыка",
         )
     }
-
-    private fun JsonObject.string(key: String): String? =
-        (this[key] as? JsonPrimitive)?.contentOrNull
 }

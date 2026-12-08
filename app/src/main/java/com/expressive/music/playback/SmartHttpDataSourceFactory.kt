@@ -1,5 +1,6 @@
 package com.expressive.music.playback
 
+import android.content.Context
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -7,6 +8,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import com.expressive.music.data.net.Http
 
@@ -17,16 +19,19 @@ import com.expressive.music.data.net.Http
  * Яндекс Музыка отвечает на такой Referer ошибкой 403, из-за чего плеер
  * считал трек битым и автоматически перелистывал всю очередь.
  */
-class SmartHttpDataSourceFactory : DataSource.Factory {
+class SmartHttpDataSourceFactory(
+    private val context: Context,
+) : DataSource.Factory {
 
     private val httpFactory = DefaultHttpDataSource.Factory()
         .setUserAgent(Http.BROWSER_USER_AGENT)
         .setAllowCrossProtocolRedirects(true)
 
-    override fun createDataSource(): DataSource = HeaderRoutingDataSource(httpFactory)
+    override fun createDataSource(): DataSource = HeaderRoutingDataSource(context, httpFactory)
 
     @OptIn(UnstableApi::class)
     private class HeaderRoutingDataSource(
+        private val context: Context,
         private val httpFactory: DefaultHttpDataSource.Factory,
     ) : BaseDataSource(true) {
 
@@ -35,10 +40,11 @@ class SmartHttpDataSourceFactory : DataSource.Factory {
 
         override fun open(dataSpec: DataSpec): Long {
             close()
-            val active = if (DeezerDataSource.isEncrypted(dataSpec.uri)) {
-                DeezerDataSource()
-            } else {
-                httpFactory.createDataSource()
+            val scheme = dataSpec.uri.scheme.orEmpty().lowercase()
+            val active = when {
+                DeezerDataSource.isEncrypted(dataSpec.uri) -> DeezerDataSource()
+                scheme == "http" || scheme == "https" -> httpFactory.createDataSource()
+                else -> DefaultDataSource.Factory(context, httpFactory).createDataSource()
             }
             delegate = active
             val host = dataSpec.uri.host.orEmpty().lowercase()

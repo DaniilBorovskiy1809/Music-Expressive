@@ -100,8 +100,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             val localEnabled = runCatching {
                 container.preferences.showLocalDeviceMusicOnce()
             }.getOrDefault(container.preferences.showLocalDeviceMusicCached)
-            val missingPermission = localEnabled && !container.localSource.hasPermission() &&
-                !container.localSource.hasFolders()
+            val foldersOnly = container.preferences.localFoldersOnlyCached
+            val missingPermission = !foldersOnly && localEnabled &&
+                !container.localSource.hasPermission() && !container.localSource.hasFolders()
             _state.value = _state.value.copy(
                 loading = _state.value.tracks.isEmpty() && _state.value.albums.isEmpty(),
                 error = null,

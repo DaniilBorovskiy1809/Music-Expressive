@@ -40,7 +40,7 @@ class PlaybackService : MediaSessionService() {
 
         // Referer/Origin нужны только YouTube. Для Яндекса и TIDAL они
         // приводят к 403, поэтому заголовки выбираются по хосту потока.
-        val mediaSourceFactory = DefaultMediaSourceFactory(SmartHttpDataSourceFactory())
+        val mediaSourceFactory = DefaultMediaSourceFactory(SmartHttpDataSourceFactory(this))
             .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(10))
 
         val loadControl = DefaultLoadControl.Builder()

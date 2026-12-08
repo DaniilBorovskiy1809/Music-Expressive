@@ -71,54 +71,21 @@ class MainActivity : ComponentActivity() {
         val data = intent?.data
         if (data?.scheme == VkMusicSource.REDIRECT_SCHEME) {
             val redirect = VkMusicSource.parseRedirect(data.toString())
-            val code = redirect.code
-            if (code.isNullOrBlank()) {
+            val token = redirect.token
+            if (token.isNullOrBlank()) {
                 val message = redirect.error
                     ?.takeIf { it.isNotBlank() }
-                    ?: "VK не вернул код авторизации"
+                    ?: "VK не вернул access_token — попробуйте войти ещё раз"
                 Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-                return
-            }
-            authScope.launch {
-                val pending = container.preferences.vkAuthPendingOnce()
-                if (pending == null) {
+            } else {
+                authScope.launch {
+                    container.preferences.setVkToken(token)
                     Toast.makeText(
                         this@MainActivity,
-                        "Сессия входа VK потеряна — попробуйте снова",
-                        Toast.LENGTH_LONG,
+                        "VK Музыка подключена",
+                        Toast.LENGTH_SHORT,
                     ).show()
-                    return@launch
                 }
-                val (verifier, expectedState) = pending
-                val state = redirect.state
-                if (!state.isNullOrBlank() && state != expectedState) {
-                    container.preferences.clearVkAuthPending()
-                    Toast.makeText(this@MainActivity, "VK: несовпадение state", Toast.LENGTH_LONG).show()
-                    return@launch
-                }
-                val deviceId = container.preferences.vkDeviceIdOnce()
-                val result = runCatching {
-                    VkMusicSource.exchangeCode(code, verifier, deviceId)
-                }
-                result.fold(
-                    onSuccess = { token ->
-                        container.preferences.setVkToken(token)
-                        container.preferences.clearVkAuthPending()
-                        Toast.makeText(
-                            this@MainActivity,
-                            "VK Музыка подключена",
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    },
-                    onFailure = { error ->
-                        container.preferences.clearVkAuthPending()
-                        Toast.makeText(
-                            this@MainActivity,
-                            error.message ?: "VK не вернул access_token",
-                            Toast.LENGTH_LONG,
-                        ).show()
-                    },
-                )
             }
             return
         }
