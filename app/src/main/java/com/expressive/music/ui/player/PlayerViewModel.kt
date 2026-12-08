@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class LyricsUiState(
     val loading: Boolean = false,
@@ -125,15 +126,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (!force && (_clipState.value.streamUrl != null || _clipState.value.loading)) return
         _clipState.value = ClipUiState(loading = true)
         viewModelScope.launch {
-            val fallbackId = track.id.removePrefix("ytmusic:")
-                .takeIf { track.id.startsWith("ytmusic:") && it.length == 11 }
+            val fallbackId = when {
+                track.id.startsWith("ytmusic:") -> track.id.removePrefix("ytmusic:")
+                track.id.startsWith("ytvideo:") -> track.id.removePrefix("ytvideo:")
+                else -> null
+            }?.takeIf { it.length == 11 }
             val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    NewPipeBridge.resolveVideoClip(
-                        artist = track.artist,
-                        title = track.title,
-                        fallbackVideoId = fallbackId,
-                    )
+                withTimeoutOrNull(30_000L) {
+                    withContext(Dispatchers.IO) {
+                        NewPipeBridge.resolveVideoClip(
+                            artist = track.artist,
+                            title = track.title,
+                            fallbackVideoId = fallbackId,
+                        )
+                    }
                 }
             }
             _clipState.value = result.fold(

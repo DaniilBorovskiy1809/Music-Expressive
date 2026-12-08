@@ -22,6 +22,8 @@ data class Track(
     val year: String? = null,
     val isLocal: Boolean = false,
     val isLive: Boolean = false,
+    /** Трек является видеозаписью: в окне плеера показываем видео, а не обложку. */
+    val isVideo: Boolean = false,
     /** Полная версия недоступна без подписки источника (например, SoundCloud Go+). */
     val isPreview: Boolean = false,
 ) {

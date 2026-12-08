@@ -112,7 +112,8 @@ fun SearchScreen(
     LaunchedEffect(Unit) { viewModel.loadFavorites() }
 
     val sourceItems = buildList {
-        add(ConnectedGroupItem(id = "all", label = "Все"))
+        add(ConnectedGroupItem(id = "all", label = "Мультипоиск"))
+        add(ConnectedGroupItem(id = "video", label = "Видео"))
         viewModel.sources()
             .filterNot { it.id in disabledSources }
             .forEach { source ->

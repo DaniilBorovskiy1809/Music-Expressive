@@ -8,6 +8,7 @@ import com.expressive.music.data.model.Album
 import com.expressive.music.data.model.Artist
 import com.expressive.music.data.model.SearchGroup
 import com.expressive.music.data.model.Track
+import com.expressive.music.data.source.NewPipeBridge
 import com.expressive.music.data.source.SearchDiagnostics
 import com.expressive.music.util.looksLikeUrl
 import kotlinx.coroutines.CancellationException
@@ -118,6 +119,7 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
         val offline = container.preferences.isOfflineMode()
         val filter = if (offline) "local" else _state.value.sourceFilter
         val urlMode = !offline && looksLikeUrl(query)
+        val videoMode = !offline && !urlMode && filter == "video"
         SearchDiagnostics.clear()
         SearchDiagnostics.record(
             sourceId = "registry",
@@ -134,6 +136,14 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
                 withContext(Dispatchers.IO) {
                     if (urlMode) {
                         container.registry.resolveUrl(query)
+                    } else if (videoMode) {
+                        listOf(
+                            SearchGroup(
+                                sourceId = "youtube_video",
+                                sourceTitle = "Видео YouTube",
+                                tracks = NewPipeBridge.searchYouTubeVideos(query, limit = 25),
+                            ),
+                        )
                     } else {
                         container.registry.search(
                             query = query,
@@ -175,7 +185,7 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
             },
         )
 
-        if (urlMode) return
+        if (urlMode || videoMode) return
 
         // Альбомы и исполнители грузим параллельно и не блокируем уже
         // показанные треки. Каждый этап — best-effort.

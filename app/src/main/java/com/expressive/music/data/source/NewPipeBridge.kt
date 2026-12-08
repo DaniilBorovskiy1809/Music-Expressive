@@ -6,6 +6,12 @@ import com.expressive.music.data.model.Track
 import com.expressive.music.data.net.Http
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.NewPipe
@@ -24,7 +30,10 @@ import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.io.IOException
+import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * Нативный мост к NewPipeExtractor (YouTube Music + SoundCloud):
@@ -33,6 +42,7 @@ import java.util.concurrent.ConcurrentHashMap
 object NewPipeBridge {
 
     const val PREFIX_YTMUSIC = "ytmusic://"
+    const val PREFIX_YTVIDEO = "ytvideo://"
     const val PREFIX_SOUNDCLOUD = "sc://"
 
     @Volatile
@@ -40,6 +50,28 @@ object NewPipeBridge {
 
     private val streamUrlCache = ConcurrentHashMap<String, Pair<String, Long>>()
     private val probeCache = ConcurrentHashMap<String, AudioProbe>()
+    private val ytMusicFallbackSource = YouTubeMusicSource()
+    private val newPipeHttpClient by lazy {
+        Http.client.newBuilder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.SECONDS)
+            .build()
+    }
+    private val newPipeExecutor = Executors.newCachedThreadPool { runnable ->
+        Thread(runnable, "newpipe-call").apply { isDaemon = true }
+    }
+
+    /** Жёсткий дедлайн для синхронных вызовов NewPipe, которые не умеют отменяться. */
+    private fun <T> callNewPipe(timeoutMs: Long, block: () -> T): T? {
+        val future = newPipeExecutor.submit(Callable { block() })
+        return try {
+            future.get(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+            future.cancel(true)
+            null
+        }
+    }
     private const val CACHE_TTL_MS = 45 * 60 * 1000L
 
     data class AudioProbe(
@@ -64,6 +96,7 @@ object NewPipeBridge {
 
     fun isLazyUri(uri: String): Boolean =
         uri.startsWith(PREFIX_YTMUSIC) ||
+            uri.startsWith(PREFIX_YTVIDEO) ||
             uri.startsWith(PREFIX_SOUNDCLOUD) ||
             uri.startsWith(MonochromeTidalSource.PREFIX) ||
             uri.startsWith(YandexMusicSource.PREFIX)
@@ -82,6 +115,40 @@ object NewPipeBridge {
         // 2) Если пусто — общий поиск по YouTube
         runCatching {
             searchService(ServiceList.YouTube, query, emptyList(), limit)
+        }.getOrDefault(emptyList())
+    }
+
+    /** Отдельный поиск по YouTube-видео (клипы, live, видеозаписи). */
+    suspend fun searchYouTubeVideos(query: String, limit: Int = 20): List<Track> = withContext(Dispatchers.IO) {
+        ensureInitialized()
+        if (query.isBlank()) return@withContext emptyList()
+        runCatching {
+            val tracks = callNewPipe(12_000L) {
+                val handler = ServiceList.YouTube.searchQHFactory.fromQuery(query, listOf("videos"), "")
+                val info = SearchInfo.getInfo(ServiceList.YouTube, handler)
+                info.relatedItems
+                    .filterIsInstance<StreamInfoItem>()
+                    .take(limit)
+                    .mapNotNull { item ->
+                    val url = item.url?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    val videoId = extractVideoId(url) ?: return@mapNotNull null
+                    val title = item.name?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    val durationMs = item.duration.takeIf { it > 0 }?.times(1000L)
+                    Track(
+                        id = "ytvideo:$videoId",
+                        title = title,
+                        artist = cleanArtist(item.uploaderName.orEmpty()),
+                        durationMs = durationMs,
+                        artworkUri = hiResThumbnail(item.thumbnails.maxByOrNull { it.width }?.url)
+                            ?: ytThumbnail(videoId),
+                        playbackUri = PREFIX_YTVIDEO + videoId,
+                        sourceId = "ytmusic",
+                        sourceName = "YouTube Видео",
+                        isVideo = true,
+                    )
+                    }
+            }.orEmpty()
+            tracks
         }.getOrDefault(emptyList())
     }
 
@@ -242,45 +309,91 @@ object NewPipeBridge {
         }
 
         val candidateIds = LinkedHashSet<String>()
+        if (!fallbackVideoId.isNullOrBlank()) candidateIds.add(fallbackVideoId)
+        // NewPipe-поиск иногда упирается в reCaptcha. InnerTube/Piped дают
+        // хотя бы один id, а поток затем пытаемся достать любым способом.
+        val directId = withTimeoutOrNull(8_000L) {
+            runCatching { ytMusicFallbackSource.findVideoClipId(artist, title) }.getOrNull()
+        }
+        if (!directId.isNullOrBlank()) candidateIds.add(directId)
         for (q in queries) {
-            runCatching {
+            val found = callNewPipe(5_000L) {
                 val handler = ServiceList.YouTube.searchQHFactory.fromQuery(q, listOf("videos"), "")
                 val info = SearchInfo.getInfo(ServiceList.YouTube, handler)
                 info.relatedItems
                     .filterIsInstance<StreamInfoItem>()
-                    .take(3)
+                    .take(4)
                     .mapNotNull { item -> item.url?.let(::extractVideoId) }
-                    .forEach { candidateIds.add(it) }
-            }
-            if (candidateIds.isNotEmpty()) break
-        }
-        if (!fallbackVideoId.isNullOrBlank()) {
-            candidateIds.add(fallbackVideoId)
+            }.orEmpty()
+            candidateIds.addAll(found)
+            if (candidateIds.size >= 5) break
         }
 
-        for (vid in candidateIds) {
-            val resolved = runCatching {
-                val info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$vid")
-                val best = info.videoStreams
-                    .filter { !it.content.isNullOrBlank() }
-                    .sortedWith(
-                        compareByDescending<org.schabi.newpipe.extractor.stream.VideoStream> {
-                            it.format?.suffix.equals("mp4", ignoreCase = true)
-                        }.thenByDescending {
-                            if (it.height in 1..720) it.height else 0
-                        }.thenByDescending { it.height },
-                    )
-                    .firstOrNull()
-                val streamUrl = best?.content ?: return@runCatching null
-                VideoClipStream(
-                    videoId = vid,
-                    streamUrl = streamUrl,
-                    title = info.name ?: title,
-                )
-            }.getOrNull()
-            if (resolved != null) return@withContext resolved
+        for (vid in candidateIds.take(4)) {
+            val clip = resolveMuxedVideo(vid, title) ?: continue
+            return@withContext clip
         }
         null
+    }
+
+    /**
+     * Ищет muxed MP4 (видео + звук) или резервный Piped-поток.
+     * Ограничение по высоте 720p экономит трафик и не перегружает декодер.
+     */
+    private suspend fun resolveMuxedVideo(
+        videoId: String,
+        fallbackTitle: String = "Видео",
+    ): VideoClipStream? {
+        if (videoId.isBlank()) return null
+        val info = callNewPipe(8_000L) {
+            StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$videoId")
+        }
+        val best = info?.videoStreams
+            ?.filter { !it.content.isNullOrBlank() }
+            ?.sortedWith(
+                compareByDescending<org.schabi.newpipe.extractor.stream.VideoStream> {
+                    it.format?.suffix.equals("mp4", ignoreCase = true)
+                }.thenByDescending {
+                    if (it.height in 1..720) it.height else 0
+                }.thenByDescending { it.height },
+            )
+            ?.firstOrNull()
+        val streamUrl = best?.content
+        if (!streamUrl.isNullOrBlank()) {
+            return VideoClipStream(
+                videoId = videoId,
+                streamUrl = streamUrl,
+                title = info?.name ?: fallbackTitle,
+            )
+        }
+
+        for (mirror in PIPED_VIDEO_MIRRORS) {
+            val piped = withTimeoutOrNull(6_000L) {
+                runCatching {
+                    val body = Http.bodyString("$mirror/streams/$videoId")
+                    val root = Http.json.parseToJsonElement(body) as? JsonObject ?: return@runCatching null
+                    val videos = root["videoStreams"] as? JsonArray ?: return@runCatching null
+                    val stream = videos.filterIsInstance<JsonObject>()
+                        .filter { obj ->
+                            obj.boolOf("videoOnly") != true &&
+                                !obj.str("url").isNullOrBlank()
+                        }
+                        .sortedByDescending { obj ->
+                            Regex("""(\d{3,4})p""").find(obj.str("quality").orEmpty())
+                                ?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                        }
+                        .firstOrNull()
+                    val url = stream?.str("url")
+                    if (url.isNullOrBlank()) null else VideoClipStream(
+                        videoId = videoId,
+                        streamUrl = url,
+                        title = root.str("title") ?: fallbackTitle,
+                    )
+                }.getOrNull()
+            }
+            if (piped != null) return piped
+        }
+        return null
     }
 
     suspend fun resolveTrack(track: Track, quality: StreamQuality? = null): Track {
@@ -301,6 +414,10 @@ object NewPipeBridge {
         if (lazyUri.startsWith(YandexMusicSource.PREFIX)) {
             return@withContext YandexMusicSource.resolvePlayableUrl(lazyUri, forceRefresh, quality)
         }
+        if (lazyUri.startsWith(PREFIX_YTVIDEO)) {
+            val videoId = lazyUri.removePrefix(PREFIX_YTVIDEO).trim()
+            return@withContext resolveMuxedVideo(videoId)?.streamUrl
+        }
 
         val now = System.currentTimeMillis()
         if (!forceRefresh) {
@@ -318,14 +435,14 @@ object NewPipeBridge {
             val direct = runCatching {
                 SoundCloudSource.resolveDirectStream(lazyUri)
             }.getOrNull()
-            if (!direct.isNullOrBlank()) {
-                streamUrlCache[lazyUri] = direct to now
+            if (direct != null && direct.url.isNotBlank()) {
+                streamUrlCache[lazyUri] = direct.url to now
                 probeCache[lazyUri] = AudioProbe(
-                    url = direct,
-                    codec = if (direct.contains(".m3u8", ignoreCase = true)) "HLS" else "AAC",
-                    bitrateKbps = null,
+                    url = direct.url,
+                    codec = direct.codec,
+                    bitrateKbps = direct.bitrateKbps,
                 )
-                return@withContext direct
+                return@withContext direct.url
             }
         }
 
@@ -380,6 +497,7 @@ object NewPipeBridge {
         }
 
         val provider = when {
+            lazyUri.startsWith(PREFIX_YTVIDEO) -> "YouTube Видео"
             lazyUri.startsWith(PREFIX_YTMUSIC) -> "YouTube Music"
             lazyUri.startsWith(PREFIX_SOUNDCLOUD) -> "SoundCloud"
             else -> "Онлайн"
@@ -508,7 +626,7 @@ object NewPipeBridge {
                 else -> builder.get()
             }
 
-            Http.client.newCall(builder.build()).execute().use { resp ->
+            newPipeHttpClient.newCall(builder.build()).execute().use { resp ->
                 if (resp.code == 429) {
                     throw ReCaptchaException("reCaptcha Challenge requested", request.url())
                 }
@@ -523,4 +641,16 @@ object NewPipeBridge {
             }
         }
     }
+    private fun JsonObject.str(key: String): String? =
+        (this[key] as? JsonPrimitive)?.contentOrNull
+
+    private fun JsonObject.boolOf(key: String): Boolean? =
+        (this[key] as? JsonPrimitive)?.booleanOrNull
+
+    private val PIPED_VIDEO_MIRRORS = listOf(
+        "https://pipedapi.kavin.rocks",
+        "https://pipedapi.adminforge.de",
+        "https://api.piped.yt",
+    )
+
 }

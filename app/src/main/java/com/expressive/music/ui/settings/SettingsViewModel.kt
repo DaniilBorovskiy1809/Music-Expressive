@@ -16,6 +16,7 @@ import com.expressive.music.data.source.YandexMusicSource
 import com.expressive.music.data.source.YandexPollResult
 import com.expressive.music.data.update.AppUpdater
 import com.expressive.music.data.update.UpdateInfo
+import com.expressive.music.data.lyrics.LyricsSource
 import com.expressive.music.playback.EqPreset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -50,7 +51,9 @@ data class SettingsUiState(
     val offlineMode: Boolean = false,
     val showLocalDeviceMusic: Boolean = false,
     val eqPreset: EqPreset = EqPreset.FLAT,
-    val bassBoostPercent: Int = 0,
+    val eqEnabled: Boolean = false,
+    val eqBands: List<Int> = List(5) { 0 },
+    val lyricsSources: Set<String> = LyricsSource.allIds,
     val dislikedCount: Int = 0,
     val stats: ListeningStats = ListeningStats(),
     val favoritesCount: Int = 0,
@@ -130,8 +133,18 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             }
         }
         viewModelScope.launch {
-            container.preferences.bassBoostPercent.collect { bass ->
-                _state.value = _state.value.copy(bassBoostPercent = bass)
+            container.preferences.eqEnabled.collect { enabled ->
+                _state.value = _state.value.copy(eqEnabled = enabled)
+            }
+        }
+        viewModelScope.launch {
+            container.preferences.eqBands.collect { bands ->
+                _state.value = _state.value.copy(eqBands = bands.toList())
+            }
+        }
+        viewModelScope.launch {
+            container.preferences.lyricsSources.collect { sources ->
+                _state.value = _state.value.copy(lyricsSources = sources)
             }
         }
         viewModelScope.launch {
@@ -458,11 +471,25 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setEqPreset(preset: EqPreset) {
-        viewModelScope.launch { container.preferences.setEqPreset(preset) }
+        viewModelScope.launch {
+            container.preferences.setEqPreset(preset)
+            if (!_state.value.eqEnabled) container.preferences.setEqEnabled(true)
+        }
     }
 
-    fun setBassBoostPercent(percent: Int) {
-        viewModelScope.launch { container.preferences.setBassBoostPercent(percent) }
+    fun setEqEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setEqEnabled(enabled) }
+    }
+
+    fun setEqBand(index: Int, levelMb: Int) {
+        viewModelScope.launch {
+            container.preferences.setEqBand(index, levelMb)
+            if (!_state.value.eqEnabled) container.preferences.setEqEnabled(true)
+        }
+    }
+
+    fun setLyricsSourceEnabled(id: String, enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setLyricsSourceEnabled(id, enabled) }
     }
 
     fun clearDislikes() {

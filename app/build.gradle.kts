@@ -20,8 +20,8 @@ android {
         applicationId = "com.expressive.music"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24
-        versionName = "3.2.4"
+        versionCode = 25
+        versionName = "3.2.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true

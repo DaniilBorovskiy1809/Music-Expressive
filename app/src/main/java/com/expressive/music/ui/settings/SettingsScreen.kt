@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.expressive.music.data.db.DownloadEntity
+import com.expressive.music.data.lyrics.LyricsSource
 import com.expressive.music.data.repo.AccentPalette
 import com.expressive.music.data.repo.ThemeMode
 import com.expressive.music.data.repo.TrackStat
@@ -548,12 +549,12 @@ fun SettingsScreen(
                     DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
-                            text = "Источники в поиске",
+                            text = "Источники для мультипоиска",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "Отключённые источники не участвуют в общем поиске, но остаются в медиатеке.",
+                            text = "Мультипоиск ищет только по включённым источникам. Отключённые остаются в медиатеке.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -577,6 +578,41 @@ fun SettingsScreen(
                                 Switch(
                                     checked = source.enabled,
                                     onCheckedChange = { viewModel.setSourceEnabled(source.id, it) },
+                                )
+                            }
+                        }
+                        DividerThin(modifier = Modifier.padding(vertical = 12.dp))
+                        Text(
+                            text = "Источники текстов песен",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "Порядок зависит от источника трека: для Яндекса сначала Яндекс, затем LRCLIB.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        LyricsSource.entries.forEach { source ->
+                            val enabled = source.id in state.lyricsSources
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(ExpressiveCorners.Medium))
+                                    .clickable {
+                                        viewModel.setLyricsSourceEnabled(source.id, !enabled)
+                                    }
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = source.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Switch(
+                                    checked = enabled,
+                                    onCheckedChange = { viewModel.setLyricsSourceEnabled(source.id, it) },
                                 )
                             }
                         }
@@ -711,13 +747,37 @@ fun SettingsScreen(
                         .background(MaterialTheme.colorScheme.surfaceContainer)
                         .padding(vertical = 16.dp),
                 ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Эквалайзер",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = if (state.eqEnabled) "Включён" else "Выключен по умолчанию",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = state.eqEnabled,
+                            onCheckedChange = viewModel::setEqEnabled,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = "Пресет эквалайзера",
-                        style = MaterialTheme.typography.titleSmall,
+                        text = "Пресеты",
+                        style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -730,33 +790,48 @@ fun SettingsScreen(
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "Усиление баса (Bass Boost)",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = "${state.bassBoostPercent}%",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
+                    Spacer(modifier = Modifier.height(12.dp))
+                    val bandLabels = listOf("60 Гц", "230 Гц", "1 кГц", "3.6 кГц", "14 кГц")
+                    bandLabels.forEachIndexed { index, label ->
+                        val level = state.eqBands.getOrElse(index) { 0 }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = String.format(java.util.Locale.US, "%+.1f дБ", level / 100f),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (level == 0) MaterialTheme.colorScheme.onSurfaceVariant
+                                else MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Slider(
+                            value = level.toFloat(),
+                            onValueChange = { viewModel.setEqBand(index, it.toInt()) },
+                            valueRange = -1200f..1200f,
+                            steps = 47,
+                            enabled = state.eqEnabled,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp),
                         )
                     }
-                    Slider(
-                        value = state.bassBoostPercent.toFloat(),
-                        onValueChange = { viewModel.setBassBoostPercent(it.toInt()) },
-                        valueRange = 0f..100f,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp),
-                    )
+                    TextButton(
+                        onClick = {
+                            viewModel.setEqPreset(EqPreset.FLAT)
+                        },
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    ) {
+                        Text("Сбросить полосы")
+                    }
                 }
             }
             }

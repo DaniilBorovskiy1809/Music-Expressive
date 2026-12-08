@@ -470,7 +470,18 @@ class SoundCloudSource : MusicSource {
          * что NewPipe после изменения SoundCloud периодически не отдаёт поток.
          * Для HLS возвращается m3u8 (ExoPlayer HLS умеет его открыть).
          */
-        internal suspend fun resolveDirectStream(lazyUri: String): String? {
+        internal data class DirectStream(
+            val url: String,
+            val codec: String?,
+            val bitrateKbps: Int?,
+        )
+
+        /**
+         * Прямой поток SoundCloud. Сначала берём непрерывные (не snipped)
+         * transcoding-и: для обычных треков без подписки это полный HLS,
+         * а не 30-секундный AAC-превью.
+         */
+        internal suspend fun resolveDirectStream(lazyUri: String): DirectStream? {
             val raw = lazyUri.removePrefix(NewPipeBridge.PREFIX_SOUNDCLOUD).trim()
             if (raw.isBlank()) return null
             val clientId = clientId() ?: return null
@@ -510,7 +521,8 @@ class SoundCloudSource : MusicSource {
                 ?.filterIsInstance<JsonObject>()
                 .orEmpty()
             val candidates = transcodings.sortedWith(
-                compareByDescending<JsonObject> { transcodingScore(it) },
+                compareByDescending<JsonObject> { it.boolOf("snipped") != true }
+                    .thenByDescending { transcodingScore(it) },
             )
 
             for (transcoding in candidates) {
@@ -526,17 +538,38 @@ class SoundCloudSource : MusicSource {
                     ?.build()
                     ?.toString()
                     ?: continue
-                resolveMediaUrl(mediaUrl)?.let { return it }
+                val directUrl = resolveMediaUrl(mediaUrl) ?: continue
+                return DirectStream(
+                    url = directUrl,
+                    codec = transcodingCodec(transcoding),
+                    bitrateKbps = transcodingBitrate(transcoding),
+                )
             }
             return null
         }
+
+        private fun transcodingCodec(item: JsonObject): String? {
+            val format = item["format"] as? JsonObject
+            val mime = format?.textOf("mime_type").orEmpty().lowercase()
+            val preset = item.textOf("preset").orEmpty().lowercase()
+            return when {
+                mime.contains("mp4") || preset.contains("aac") -> "AAC"
+                mime.contains("mpeg") || preset.contains("mp3") -> "MP3"
+                else -> item.textOf("quality")?.uppercase()
+            }
+        }
+
+        private fun transcodingBitrate(item: JsonObject): Int? =
+            Regex("""(\d{2,3})k""", RegexOption.IGNORE_CASE)
+                .find(item.textOf("preset").orEmpty())
+                ?.groupValues?.getOrNull(1)?.toIntOrNull()
 
         private fun transcodingScore(item: JsonObject): Int {
             val protocol = (item["format"] as? JsonObject)?.textOf("protocol").orEmpty()
             val quality = item.textOf("quality").orEmpty()
             var score = when {
-                protocol == "progressive" -> 100
-                protocol == "hls" -> 40
+                protocol == "progressive" -> 110
+                protocol == "hls" -> 100
                 else -> 10
             }
             if (quality == "sq") score += 20

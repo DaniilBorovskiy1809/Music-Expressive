@@ -2,6 +2,7 @@ package com.expressive.music.playback
 
 import android.content.ComponentName
 import android.content.Context
+import android.view.TextureView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -64,6 +65,7 @@ class PlayerController(
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
     private var controller: MediaController? = null
+    private var videoTextureView: TextureView? = null
     private var positionJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var sleepTimerEndMs: Long? = null
@@ -128,6 +130,7 @@ class PlayerController(
         val mediaController = awaitController(appContext, token)
         controller = mediaController
         mediaController.addListener(listener)
+        videoTextureView?.let { mediaController.setVideoTextureView(it) }
         _state.update { it.copy(isConnected = true, error = null) }
         sync()
         startPositionUpdates()
@@ -150,6 +153,16 @@ class PlayerController(
     }
 
     // ------------------------------------------------------------ public API
+
+    fun setVideoTextureView(view: TextureView) {
+        videoTextureView = view
+        controller?.setVideoTextureView(view)
+    }
+
+    fun clearVideoTextureView() {
+        videoTextureView = null
+        controller?.clearVideoTextureView()
+    }
 
     private var playResolveJob: Job? = null
 

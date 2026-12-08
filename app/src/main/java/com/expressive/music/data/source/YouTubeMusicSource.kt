@@ -284,8 +284,12 @@ class YouTubeMusicSource : MusicSource {
             ?: parts.firstOrNull()?.let(::cleanArtist)
             ?: "Неизвестный"
         val albumFromSubtitle = parts.drop(1).firstOrNull { part ->
-            part.length > 1 && !yearRegex.matches(part) && !part.contains("трек", true) &&
-                !part.contains("song", true) && !part.contains("single", true)
+            part.length > 1 && !yearRegex.matches(part) &&
+                parseDurationMs(part) == null &&
+                !part.contains("трек", true) && !part.contains("song", true) &&
+                !part.contains("single", true) && !part.contains("просмотр", true) &&
+                !part.contains("view", true) && !part.contains("слушател", true) &&
+                !part.contains("listener", true) && !part.contains("подписчик", true)
         }
         val albumKey = albumKeyFallback ?: ytmAlbumId(renderer)?.let { "ytmusic|$it" }
         val artwork = findYtmArtwork(renderer)
@@ -298,6 +302,9 @@ class YouTubeMusicSource : MusicSource {
                 val text = fixed?.get("text")
                 parseDurationMs(extractSimpleText(text) ?: extractRunsText(text))
             }
+            // В новом WEB_REMIX длительность часто лежит последним элементом
+            // подзаголовка: "Исполнитель • 55 млн просмотров • 3:53".
+            ?: parts.asReversed().firstNotNullOfOrNull(::parseDurationMs)
         val trackNumber = renderer["index"]?.let { extractRunsText(it) }?.trim()?.toIntOrNull()
             ?: ((renderer["fixedColumns"] as? JsonArray)?.firstOrNull() as? JsonObject)
                 ?.let { extractSimpleText(it) }?.toIntOrNull()

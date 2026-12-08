@@ -4,6 +4,7 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import com.expressive.music.data.model.Track
 import com.expressive.music.data.net.Http
 
@@ -43,31 +44,32 @@ object TrackCodec {
             .setAlbumTitle(track.album)
             .setAlbumArtist(track.artist)
             .setArtworkUri(track.artworkUri?.let(Uri::parse))
-            .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+            .setMediaType(if (track.isVideo) MediaMetadata.MEDIA_TYPE_VIDEO else MediaMetadata.MEDIA_TYPE_MUSIC)
             .setExtras(Bundle().apply { putString(EXTRA_TRACK, encode(track)) })
             .build()
 
         return MediaItem.Builder()
             .setMediaId(track.id)
             .setUri(track.playbackUri)
-            .setMimeType(mimeTypeFor(track.playbackUri))
+            .setMimeType(mimeTypeFor(track.playbackUri, track.isVideo))
             .setMediaMetadata(metadata)
             .build()
     }
 
-    fun mimeTypeFor(url: String): String? {
+    fun mimeTypeFor(url: String, isVideo: Boolean = false): String? {
         val path = url.substringBefore('?').lowercase()
         return when {
             path.endsWith(".mp3") -> "audio/mpeg"
-            path.endsWith(".m4a") || path.endsWith(".mp4") -> "audio/mp4"
+            path.endsWith(".m4a") -> "audio/mp4"
+            path.endsWith(".mp4") -> if (isVideo) "video/mp4" else "audio/mp4"
             path.endsWith(".aac") -> "audio/aac"
             path.endsWith(".ogg") || path.endsWith(".oga") || path.endsWith(".opus") -> "audio/ogg"
             path.endsWith(".flac") -> "audio/flac"
             path.endsWith(".wav") -> "audio/wav"
-            path.endsWith(".webm") -> "audio/webm"
-            path.endsWith(".m3u8") -> "application/vnd.apple.mpegurl"
-            path.endsWith(".mpd") -> "application/dash+xml"
-            else -> null
+            path.endsWith(".webm") -> if (isVideo) "video/webm" else "audio/webm"
+            path.endsWith(".m3u8") -> MimeTypes.APPLICATION_M3U8
+            path.endsWith(".mpd") -> MimeTypes.APPLICATION_MPD
+            else -> if (isVideo) "video/mp4" else null
         }
     }
 }

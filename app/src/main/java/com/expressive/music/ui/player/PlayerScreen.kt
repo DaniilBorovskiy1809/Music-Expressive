@@ -130,6 +130,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import coil.compose.AsyncImage
 import com.expressive.music.data.model.Track
+import com.expressive.music.playback.PlayerController
 import com.expressive.music.data.net.Http
 import com.expressive.music.ui.components.Chip
 import com.expressive.music.ui.components.ConfirmDialog
@@ -461,7 +462,22 @@ fun PlayerScreen(
                                     },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                AnimatedContent(
+                                if (track.isVideo) {
+                                    VideoTrackSurface(
+                                        controller = viewModel.controller,
+                                        modifier = Modifier
+                                            .fillMaxWidth(0.94f)
+                                            .sizeIn(maxWidth = 420.dp, maxHeight = 240.dp)
+                                            .aspectRatio(16f / 9f)
+                                            .graphicsLayer {
+                                                scaleX = artworkScale
+                                                scaleY = artworkScale
+                                                translationX = animatedDrag * 0.4f
+                                            }
+                                            .clip(RoundedCornerShape(ExpressiveCorners.ExtraLarge))
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    )
+                                } else AnimatedContent(
                                     targetState = track.artworkUri,
                                     transitionSpec = {
                                         fadeIn(tween(ExpressiveMotion.DurationMedium2))
@@ -1891,5 +1907,21 @@ private fun SleepTimerSheet(
                 Text("Закрыть")
             }
         }
+    }
+}
+
+
+@Composable
+private fun VideoTrackSurface(
+    controller: PlayerController,
+    modifier: Modifier = Modifier,
+) {
+    AndroidView(
+        factory = { context -> TextureView(context) },
+        modifier = modifier,
+        update = { view -> controller.setVideoTextureView(view) },
+    )
+    DisposableEffect(controller) {
+        onDispose { controller.clearVideoTextureView() }
     }
 }

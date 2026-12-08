@@ -31,6 +31,18 @@ class MusicApp : Application() {
             container.preferences.yandexToken.collect { }
         }
 
+        // Эквалайзер должен помнить состояние между запусками и применяться
+        // сразу после создания аудиосессии, даже если настройки не открыты.
+        appScope.launch {
+            container.preferences.eqEnabled.collect { }
+        }
+        appScope.launch {
+            container.preferences.eqBands.collect { }
+        }
+        appScope.launch {
+            container.preferences.eqPreset.collect { }
+        }
+
         // запоминаем последний трек и ведём статистику прослушиваний
         container.player.onTrackChanged = { track ->
             appScope.launch {

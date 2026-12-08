@@ -5,9 +5,21 @@ import com.expressive.music.data.db.LyricsDao
 import com.expressive.music.data.db.LyricsEntity
 import com.expressive.music.data.model.Lyrics
 import com.expressive.music.data.model.Track
+import com.expressive.music.data.repo.PreferencesRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+
+enum class LyricsSource(val id: String, val label: String) {
+    LRCLIB("lrclib", "LRCLIB + lyrics.ovh"),
+    YANDEX("yandex", "Яндекс Музыка"),
+    ;
+
+    companion object {
+        val allIds: Set<String> = entries.map { it.id }.toSet()
+    }
+}
 
 /**
  * Тексты песен: кэш в базе + встроенные теги файлов + lrclib.net,
@@ -16,6 +28,7 @@ import java.io.File
 class LyricsRepository(
     private val context: Context,
     private val lyricsDao: LyricsDao,
+    private val preferences: PreferencesRepository,
 ) {
 
     private val lyricsDir: File
@@ -48,11 +61,25 @@ class LyricsRepository(
             }
         }
 
-        // 3) внешняя база текстов
-        val remote = runCatching { LrclibApi.fetch(track) }.getOrNull()
-        if (remote != null) {
-            store(key, remote)
-            return@withContext remote
+        // 3) внешние источники текстов в выбранном порядке.
+        val enabled = preferences.lyricsSourcesOnce()
+        val order = buildList {
+            if (track.sourceId == "yandex") add(LyricsSource.YANDEX)
+            add(LyricsSource.LRCLIB)
+            if (track.sourceId != "yandex") add(LyricsSource.YANDEX)
+        }.filter { it.id in enabled }
+
+        for (source in order) {
+            val remote = withTimeoutOrNull(9_000L) {
+                when (source) {
+                    LyricsSource.LRCLIB -> LrclibApi.fetch(track)
+                    LyricsSource.YANDEX -> YandexLyricsApi.fetch(track)
+                }
+            }
+            if (remote != null && remote.text.isNotBlank()) {
+                store(key, remote)
+                return@withContext remote
+            }
         }
 
         return@withContext Lyrics.EMPTY

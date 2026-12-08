@@ -1,19 +1,23 @@
 package com.expressive.music.playback
 
-import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 
+/**
+ * Пресеты пятиполосного эквалайзера. Усиление задаётся в миллибелах.
+ * Сам эквалайзер по умолчанию выключен — пользователь включает его вручную.
+ */
 enum class EqPreset(
     val id: String,
     val label: String,
-    val gainsPermille: IntArray, // 5-band target gains in millibels (-600..+600)
+    val gainsMb: IntArray,
 ) {
-    FLAT("flat", "Выкл", intArrayOf(0, 0, 0, 0, 0)),
-    BASS("bass", "Бас", intArrayOf(550, 350, 0, 100, 150)),
-    POP("pop", "Поп", intArrayOf(150, 350, 450, 250, 150)),
-    ROCK("rock", "Рок", intArrayOf(450, 200, -100, 300, 450)),
-    ELECTRONIC("electronic", "Электро", intArrayOf(500, 250, -50, 250, 450)),
-    VOCAL("vocal", "Вокал", intArrayOf(-150, 150, 450, 350, 100)),
+    FLAT("flat", "Ровно", intArrayOf(0, 0, 0, 0, 0)),
+    BASS("bass", "Бас", intArrayOf(700, 450, 0, 120, 180)),
+    POP("pop", "Поп", intArrayOf(180, 400, 520, 280, 160)),
+    ROCK("rock", "Рок", intArrayOf(520, 240, -120, 340, 520)),
+    ELECTRONIC("electronic", "Электро", intArrayOf(580, 280, -60, 280, 520)),
+    VOCAL("vocal", "Вокал", intArrayOf(-180, 180, 520, 400, 120)),
+    CUSTOM("custom", "Свои", IntArray(0)),
     ;
 
     companion object {
@@ -22,20 +26,21 @@ enum class EqPreset(
 }
 
 /**
- * Нативный 5-полосный эквалайзер и Bass Boost на базе Android AudioFX,
- * подключаемый напрямую к audioSessionId ExoPlayer.
+ * Нативный эквалайзер Android AudioFX, привязанный к audioSessionId ExoPlayer.
+ * Bass Boost больше не используется: вместо него пять полноценных полос.
  */
 object AudioEffectsManager {
 
+    private const val BAND_COUNT = 5
+
     private var equalizer: Equalizer? = null
-    private var bassBoost: BassBoost? = null
     private var attachedSessionId: Int = 0
 
     @Volatile
-    private var currentPreset: EqPreset = EqPreset.FLAT
+    private var enabled: Boolean = false
 
     @Volatile
-    private var currentBassStrength: Int = 0 // 0..1000
+    private var bandLevelsMb: IntArray = IntArray(BAND_COUNT)
 
     @Synchronized
     fun attach(audioSessionId: Int) {
@@ -46,61 +51,52 @@ object AudioEffectsManager {
         }
         release()
         attachedSessionId = audioSessionId
-        runCatching {
-            equalizer = Equalizer(0, audioSessionId)
-        }
-        runCatching {
-            bassBoost = BassBoost(0, audioSessionId)
-        }
+        runCatching { equalizer = Equalizer(0, audioSessionId) }
+        applyCurrent()
+    }
+
+    @Synchronized
+    fun setEnabled(value: Boolean) {
+        enabled = value
         applyCurrent()
     }
 
     @Synchronized
     fun setPreset(preset: EqPreset) {
-        currentPreset = preset
+        if (preset.gainsMb.size == BAND_COUNT) {
+            bandLevelsMb = preset.gainsMb.copyOf()
+        }
         applyCurrent()
     }
 
     @Synchronized
-    fun setBassBoostPercent(percent: Int) {
-        currentBassStrength = (percent.coerceIn(0, 100) * 10)
+    fun setBandLevels(levelsMb: IntArray) {
+        if (levelsMb.size != BAND_COUNT) return
+        bandLevelsMb = levelsMb.copyOf()
         applyCurrent()
     }
 
     @Synchronized
     fun release() {
         runCatching { equalizer?.release() }
-        runCatching { bassBoost?.release() }
         equalizer = null
-        bassBoost = null
         attachedSessionId = 0
     }
 
     private fun applyCurrent() {
-        equalizer?.let { eq ->
-            runCatching {
-                val enabled = currentPreset != EqPreset.FLAT
-                eq.enabled = enabled
-                if (enabled) {
-                    val bands = eq.numberOfBands.toInt()
-                    val minLevel = eq.bandLevelRange[0].toInt()
-                    val maxLevel = eq.bandLevelRange[1].toInt()
-                    val gains = currentPreset.gainsPermille
-                    for (b in 0 until bands) {
-                        val idx = ((b * gains.size) / bands.coerceAtLeast(1)).coerceIn(0, gains.lastIndex)
-                        val level = gains[idx].coerceIn(minLevel, maxLevel).toShort()
-                        eq.setBandLevel(b.toShort(), level)
-                    }
-                }
-            }
-        }
-        bassBoost?.let { bb ->
-            runCatching {
-                val enabled = currentBassStrength > 0
-                bb.enabled = enabled
-                if (enabled && bb.strengthSupported) {
-                    bb.setStrength(currentBassStrength.toShort())
-                }
+        val eq = equalizer ?: return
+        runCatching {
+            eq.enabled = enabled
+            if (!enabled) return@runCatching
+            val deviceBands = eq.numberOfBands.toInt()
+            if (deviceBands <= 0) return@runCatching
+            val minLevel = eq.bandLevelRange[0].toInt()
+            val maxLevel = eq.bandLevelRange[1].toInt()
+            for (band in 0 until deviceBands) {
+                val slot = ((band * BAND_COUNT) / deviceBands)
+                    .coerceIn(0, BAND_COUNT - 1)
+                val level = bandLevelsMb[slot].coerceIn(minLevel, maxLevel).toShort()
+                eq.setBandLevel(band.toShort(), level)
             }
         }
     }

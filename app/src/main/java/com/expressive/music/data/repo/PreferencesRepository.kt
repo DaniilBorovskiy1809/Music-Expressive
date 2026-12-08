@@ -19,6 +19,7 @@ import com.expressive.music.data.source.StreamQualityHolder
 import com.expressive.music.data.source.YandexMusicSource
 import com.expressive.music.data.source.YandexSession
 import com.expressive.music.playback.AudioEffectsManager
+import com.expressive.music.data.lyrics.LyricsSource
 import com.expressive.music.playback.EqPreset
 import com.expressive.music.playback.TrackCodec
 import kotlinx.coroutines.flow.Flow
@@ -81,7 +82,9 @@ class PreferencesRepository(private val context: Context) {
     private val keyTrackCounts = stringPreferencesKey("stats_track_counts")
     private val keyDislikedIds = stringSetPreferencesKey("disliked_track_ids")
     private val keyEqPreset = stringPreferencesKey("eq_preset")
-    private val keyBassBoost = intPreferencesKey("bass_boost_percent")
+    private val keyEqEnabled = booleanPreferencesKey("eq_enabled")
+    private val keyEqBands = stringPreferencesKey("eq_band_levels")
+    private val keyLyricsSources = stringSetPreferencesKey("lyrics_sources")
     private val keyStreamQuality = stringPreferencesKey("stream_quality")
     private val keyDownloadQuality = stringPreferencesKey("download_quality")
     private val keyAskDownloadQuality = booleanPreferencesKey("ask_download_quality")
@@ -213,12 +216,23 @@ class PreferencesRepository(private val context: Context) {
             preset
         }
 
-    val bassBoostPercent: Flow<Int> = context.settingsStore.data
+    /** По умолчанию эквалайзер выключен. */
+    val eqEnabled: Flow<Boolean> = context.settingsStore.data
         .map { prefs ->
-            val value = (prefs[keyBassBoost] ?: 0).coerceIn(0, 100)
-            AudioEffectsManager.setBassBoostPercent(value)
+            val value = prefs[keyEqEnabled] ?: false
+            AudioEffectsManager.setEnabled(value)
             value
         }
+
+    val eqBands: Flow<IntArray> = context.settingsStore.data
+        .map { prefs ->
+            val value = decodeEqBands(prefs[keyEqBands])
+            AudioEffectsManager.setBandLevels(value)
+            value
+        }
+
+    val lyricsSources: Flow<Set<String>> = context.settingsStore.data
+        .map { prefs -> prefs[keyLyricsSources] ?: LyricsSource.allIds }
 
     val stats: Flow<ListeningStats> = context.settingsStore.data
         .map { prefs ->
@@ -381,18 +395,49 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setEqPreset(preset: EqPreset) {
         AudioEffectsManager.setPreset(preset)
+        if (preset.gainsMb.size == 5) AudioEffectsManager.setBandLevels(preset.gainsMb)
         runCatching {
-            context.settingsStore.edit { prefs -> prefs[keyEqPreset] = preset.id }
+            context.settingsStore.edit { prefs ->
+                prefs[keyEqPreset] = preset.id
+                if (preset.gainsMb.size == 5) prefs[keyEqBands] = encodeEqBands(preset.gainsMb)
+            }
         }
     }
 
-    suspend fun setBassBoostPercent(percent: Int) {
-        val clamped = percent.coerceIn(0, 100)
-        AudioEffectsManager.setBassBoostPercent(clamped)
+    suspend fun setEqEnabled(value: Boolean) {
+        AudioEffectsManager.setEnabled(value)
         runCatching {
-            context.settingsStore.edit { prefs -> prefs[keyBassBoost] = clamped }
+            context.settingsStore.edit { prefs -> prefs[keyEqEnabled] = value }
         }
     }
+
+    suspend fun setEqBand(index: Int, levelMb: Int) {
+        if (index !in 0..4) return
+        var next = IntArray(5)
+        runCatching {
+            context.settingsStore.edit { prefs ->
+                next = decodeEqBands(prefs[keyEqBands])
+                next[index] = levelMb.coerceIn(-1200, 1200)
+                prefs[keyEqBands] = encodeEqBands(next)
+                prefs[keyEqPreset] = EqPreset.CUSTOM.id
+            }
+        }
+        AudioEffectsManager.setBandLevels(next)
+    }
+
+    suspend fun setLyricsSourceEnabled(id: String, enabled: Boolean) {
+        if (id !in LyricsSource.allIds) return
+        runCatching {
+            context.settingsStore.edit { prefs ->
+                val current = (prefs[keyLyricsSources] ?: LyricsSource.allIds).toMutableSet()
+                if (enabled) current.add(id) else current.remove(id)
+                prefs[keyLyricsSources] = current
+            }
+        }
+    }
+
+    suspend fun lyricsSourcesOnce(): Set<String> =
+        runCatching { lyricsSources.first() }.getOrDefault(LyricsSource.allIds)
 
     suspend fun setThemeMode(mode: ThemeMode) {
         runCatching {
@@ -528,4 +573,15 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun lastBackupAtOnce(): Long? = lastBackupAt.first()
+    private fun decodeEqBands(raw: String?): IntArray {
+        val values = raw?.split(',')?.mapNotNull { it.trim().toIntOrNull() }.orEmpty()
+        return IntArray(5) { index ->
+            (values.getOrNull(index) ?: 0).coerceIn(-1200, 1200)
+        }
+    }
+
+    private fun encodeEqBands(values: IntArray): String =
+        IntArray(5) { index -> (values.getOrNull(index) ?: 0).coerceIn(-1200, 1200) }
+            .joinToString(",")
+
 }

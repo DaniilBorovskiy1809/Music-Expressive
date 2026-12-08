@@ -35,6 +35,11 @@ class SmartHttpDataSourceFactory : DataSource.Factory {
                     "Referer" to "https://www.youtube.com/",
                     "Origin" to "https://www.youtube.com",
                 )
+            } else if (host.endsWith("sndcdn.com") || host.endsWith("soundcloud.cloud")) {
+                mapOf(
+                    "Referer" to "https://soundcloud.com/",
+                    "Origin" to "https://soundcloud.com",
+                )
             } else {
                 emptyMap()
             }
