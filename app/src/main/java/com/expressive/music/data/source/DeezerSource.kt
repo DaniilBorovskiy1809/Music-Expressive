@@ -99,11 +99,13 @@ class DeezerSource : MusicSource {
             val data = runCatching { JSONObject(body).optJSONArray("data") }.getOrNull()
                 ?: return@withContext emptyList()
             (0 until data.length()).mapNotNull { index ->
-                data.optJSONObject(index)?.let(::parseTrack)?.copy(
-                    album = it.album ?: albumTitle,
-                    artist = it.artist.ifBlank { albumArtist.orEmpty() },
+                val parsed = data.optJSONObject(index)?.let(::parseTrack)
+                    ?: return@mapNotNull null
+                parsed.copy(
+                    album = parsed.album ?: albumTitle,
+                    artist = parsed.artist.ifBlank { albumArtist.orEmpty() },
                     albumKey = "deezer|$albumId",
-                    artworkUri = it.artworkUri ?: albumCover,
+                    artworkUri = parsed.artworkUri ?: albumCover,
                 )
             }
         }

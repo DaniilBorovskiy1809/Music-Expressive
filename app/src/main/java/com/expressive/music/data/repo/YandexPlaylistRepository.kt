@@ -15,21 +15,21 @@ class YandexPlaylistRepository(
     val isConnected: Boolean
         get() = !YandexSession.token.isNullOrBlank()
 
-    suspend fun playlists(): List<YandexRemotePlaylist> = source.remotePlaylists()
+    suspend fun playlists(): List<YandexRemotePlaylist> = source.remotePlaylistsInternal()
 
     suspend fun tracks(playlist: YandexRemotePlaylist): List<Track> =
-        source.remotePlaylistTracks(playlist.uid, playlist.kind)
+        source.remotePlaylistTracksInternal(playlist.uid, playlist.kind)
 
     suspend fun addTrack(playlist: YandexRemotePlaylist, track: Track): Boolean =
-        source.addTrackToRemote(playlist, track)
+        source.addTrackToRemoteInternal(playlist, track)
 
     suspend fun removeTrack(playlist: YandexRemotePlaylist, track: Track): Boolean =
-        source.removeTrackFromRemote(playlist, track)
+        source.removeTrackFromRemoteInternal(playlist, track)
 
-    suspend fun create(title: String): YandexRemotePlaylist = source.createRemotePlaylist(title)
+    suspend fun create(title: String): YandexRemotePlaylist = source.createRemotePlaylistInternal(title)
 
     suspend fun rename(playlist: YandexRemotePlaylist, name: String): Boolean =
-        source.renameRemotePlaylist(playlist, name)
+        source.renameRemotePlaylistInternal(playlist, name)
 
-    suspend fun delete(playlist: YandexRemotePlaylist): Boolean = source.deleteRemotePlaylist(playlist)
+    suspend fun delete(playlist: YandexRemotePlaylist): Boolean = source.deleteRemotePlaylistInternal(playlist)
 }

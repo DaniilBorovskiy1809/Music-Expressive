@@ -612,7 +612,7 @@ class YandexMusicSource : MusicSource {
         val (trackId, albumId) = resolved
         val current = fetchRemotePlaylist(playlist.uid, playlist.kind, token)
         val revision = current?.first?.revision ?: playlist.revision
-        val at = current?.second?.size() ?: playlist.trackCount
+        val at = current?.second?.size ?: playlist.trackCount
         val diff = """[{"op":"insert","at":$at,"tracks":[{"id":"$trackId","albumId":"$albumId"}]}]"""
         val (code, body) = Http.postForm(
             "$BASE/users/${playlist.uid}/playlists/${playlist.kind}/change",
