@@ -263,7 +263,8 @@ class YouTubeMusicSource : MusicSource {
             ?.filterIsInstance<JsonObject>()
             ?.firstNotNullOfOrNull { col ->
                 val fixed = col["musicResponsiveListItemFixedColumnRenderer"] as? JsonObject
-                parseDurationMs(extractSimpleText(fixed?["text"]) ?: extractRunsText(fixed?["text"]))
+                val text = fixed?.get("text")
+                parseDurationMs(extractSimpleText(text) ?: extractRunsText(text))
             }
         val trackNumber = renderer["index"]?.let { extractRunsText(it) }?.trim()?.toIntOrNull()
             ?: ((renderer["fixedColumns"] as? JsonArray)?.firstOrNull() as? JsonObject)
