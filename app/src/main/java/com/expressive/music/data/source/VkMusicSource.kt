@@ -3,6 +3,7 @@ package com.expressive.music.data.source
 import android.net.Uri
 import com.expressive.music.data.model.Track
 import com.expressive.music.data.net.ApiServices
+import com.expressive.music.data.net.NetworkModule
 import com.expressive.music.data.net.garr
 import com.expressive.music.data.net.gint
 import com.expressive.music.data.net.glong
@@ -19,6 +20,8 @@ import java.util.concurrent.ConcurrentHashMap
 data class VkAuthRedirect(
     val token: String?,
     val code: String?,
+    val silentToken: String?,
+    val uuid: String?,
     val error: String?,
 )
 
@@ -207,13 +210,51 @@ class VkMusicSource : MusicSource {
                         .find(query)
                         ?.groupValues?.getOrNull(1)
 
+            val payload = param("payload")
+                ?.let(Uri::decode)
+                ?.let { raw ->
+                    runCatching {
+                        NetworkModule.gson.fromJson(raw, JsonObject::class.java)
+                    }.getOrNull()
+                }
+
             return VkAuthRedirect(
                 token = param("access_token")?.let(Uri::decode)?.takeIf { it.isNotBlank() },
                 code = param("code")?.let(Uri::decode)?.takeIf { it.isNotBlank() },
+                silentToken = payload?.gstr("token")?.takeIf { it.isNotBlank() },
+                uuid = payload?.gstr("uuid")?.takeIf { it.isNotBlank() },
                 error = (param("error_description") ?: param("error"))
                     ?.let(Uri::decode)
                     ?.takeIf { it.isNotBlank() },
             )
+        }
+
+        /** Обмен silent_token (payload из VK ID) на обычный access_token. */
+        suspend fun exchangeSilentToken(
+            silentToken: String,
+            uuid: String?,
+            deviceId: String,
+        ): String {
+            val anonRoot = ApiServices.vk.anonymToken(
+                clientId = APP_ID,
+                clientSecret = CLIENT_SECRET,
+                deviceId = deviceId,
+            )
+            val anonymous = anonRoot.gobj("response")?.gstr("token")?.takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("VK не выдал анонимный токен для входа")
+            val response = ApiServices.vk.autologinCredentials(
+                silentToken = silentToken,
+                uuid = uuid,
+                accessToken = anonymous,
+            )
+            val body = response.body()
+            val tokenInfo = body?.gobj("response")?.gobj("token_info")
+                ?: throw IllegalStateException(
+                    body?.gobj("error")?.gstr("error_msg")
+                        ?: "VK не вернул access_token по silent_token",
+                )
+            return tokenInfo.gstr("token")?.takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("VK вернул пустой access_token")
         }
 
         /** Обмен code на access_token через официальный legacy OAuth endpoint VK. */

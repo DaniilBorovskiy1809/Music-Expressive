@@ -91,6 +91,23 @@ interface VkApi {
         @Query("access_token") token: String,
         @Query("v") version: String = "5.199",
     ): JsonObject
+
+    @GET("method/auth.getAnonymToken")
+    suspend fun anonymToken(
+        @Query("client_id") clientId: String,
+        @Query("client_secret") clientSecret: String,
+        @Query("device_id") deviceId: String,
+        @Query("v") version: String = "5.199",
+    ): JsonObject
+
+    @FormUrlEncoded
+    @POST("method/auth.getAutologinCredentials")
+    suspend fun autologinCredentials(
+        @Field("silent_tokens") silentToken: String,
+        @Field("uuid") uuid: String? = null,
+        @Field("access_token") accessToken: String,
+        @Field("v") version: String = "5.199",
+    ): Response<JsonObject>
 }
 
 interface VkOAuthApi {

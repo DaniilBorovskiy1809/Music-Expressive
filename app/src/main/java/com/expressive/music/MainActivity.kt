@@ -84,6 +84,36 @@ class MainActivity : ComponentActivity() {
                         ).show()
                     }
                 }
+                !redirect.silentToken.isNullOrBlank() -> {
+                    val silent = redirect.silentToken.orEmpty()
+                    authScope.launch {
+                        val deviceId = container.preferences.vkDeviceIdOnce()
+                        val result = runCatching {
+                            VkMusicSource.exchangeSilentToken(
+                                silentToken = silent,
+                                uuid = redirect.uuid,
+                                deviceId = deviceId,
+                            )
+                        }
+                        result.fold(
+                            onSuccess = { accessToken ->
+                                container.preferences.setVkToken(accessToken)
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "VK Музыка подключена",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            },
+                            onFailure = { error ->
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    error.message ?: "VK не вернул access_token",
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            },
+                        )
+                    }
+                }
                 !code.isNullOrBlank() -> {
                     authScope.launch {
                         val result = runCatching { VkMusicSource.exchangeCode(code) }
