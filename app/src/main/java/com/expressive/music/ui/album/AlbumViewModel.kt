@@ -32,13 +32,34 @@ class AlbumViewModel(application: Application) : AndroidViewModel(application) {
             _state.value = AlbumUiState(loading = true)
             val result = runCatching {
                 withContext(Dispatchers.IO) {
-                    // 1) Локальная медиатека (в т.ч. скачанные файлы).
-                    var tracks = container.library.tracksOfAlbum(albumKey)
-                    if (tracks.isEmpty()) {
-                        // 2) Онлайн-источник: треки по ключу `sourceId|opaque`.
-                        tracks = container.registry.albumTracks(albumKey)
+                    // Локальные ключи (файлы устройства и синтетические альбомы)
+                    // обслуживаются только медиатекой. Для онлайн-альбомов сохранённый
+                    // или скачанный один трек не должен скрывать остальные треки релиза.
+                    val onlineAlbum = albumKey.contains('|')
+                    val localTracks = container.library.tracksOfAlbum(albumKey)
+                    val knownOnline = container.registry.knownAlbum(albumKey)
+                    val knownOnlineCount = knownOnline?.trackCount ?: 0
+                    // Для синглов (count = 1) список всегда сверяем с источником:
+                    // один сохранённый трек не доказывает, что релиз скачан целиком.
+                    val localComplete = onlineAlbum &&
+                        localTracks.isNotEmpty() &&
+                        knownOnlineCount > 1 &&
+                        localTracks.size >= knownOnlineCount
+
+                    val tracks = if (!onlineAlbum || localComplete) {
+                        localTracks
+                    } else {
+                        // Онлайн-список — основа. Для уже сохранённых/скачанных
+                        // треков подставляем локальную копию с тем же id.
+                        val onlineTracks = container.registry.albumTracks(albumKey)
+                        if (onlineTracks.isEmpty()) {
+                            localTracks
+                        } else {
+                            val localById = localTracks.associateBy { it.id }
+                            onlineTracks.map { track -> localById[track.id] ?: track }
+                        }
                     }
-                    val known = container.registry.knownAlbum(albumKey)
+                    val known = knownOnline
                         ?: container.library.albums().firstOrNull { it.key == albumKey }
                     val album = known ?: tracks.firstOrNull()?.let { first ->
                         Album(
