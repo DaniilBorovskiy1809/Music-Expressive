@@ -271,5 +271,5 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun sources() = container.sources
+    fun sources() = container.registry.enabled
 }

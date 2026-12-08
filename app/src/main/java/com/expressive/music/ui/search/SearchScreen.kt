@@ -102,6 +102,9 @@ fun SearchScreen(
     val downloadRows by remember(container) {
         container?.downloads?.observe() ?: flowOf(emptyList())
     }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val disabledSources by remember(container) {
+        container?.preferences?.disabledSources ?: flowOf(emptySet())
+    }.collectAsStateWithLifecycle(initialValue = emptySet())
     var pickedTrack by remember { mutableStateOf<Track?>(null) }
     var showDiagnostics by remember { mutableStateOf(false) }
     var showDownloadQueue by remember { mutableStateOf(false) }
@@ -110,9 +113,11 @@ fun SearchScreen(
 
     val sourceItems = buildList {
         add(ConnectedGroupItem(id = "all", label = "Все"))
-        viewModel.sources().forEach { source ->
-            add(ConnectedGroupItem(id = source.id, label = source.title))
-        }
+        viewModel.sources()
+            .filterNot { it.id in disabledSources }
+            .forEach { source ->
+                add(ConnectedGroupItem(id = source.id, label = source.title))
+            }
     }
 
     Column(modifier = modifier.fillMaxSize()) {
