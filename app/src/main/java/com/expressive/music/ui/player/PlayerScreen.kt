@@ -363,13 +363,7 @@ fun PlayerScreen(
                 ) {
                     when {
                         downloadRunning || downloadQueued -> CircularProgressIndicator(
-                            progress = if (downloadRunning) {
-                                { ((downloadRow?.progress ?: 0).coerceIn(0, 100) / 100f) }
-                            } else {
-                                { 0f }
-                            },
                             color = Color.White,
-                            trackColor = Color.White.copy(alpha = 0.2f),
                             strokeWidth = 2.dp,
                             modifier = Modifier.size(22.dp),
                         )

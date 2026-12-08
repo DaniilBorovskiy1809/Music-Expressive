@@ -40,6 +40,7 @@ class PlaybackService : MediaSessionService() {
         // Referer/Origin нужны только YouTube. Для Яндекса и TIDAL они
         // приводят к 403, поэтому заголовки выбираются по хосту потока.
         val mediaSourceFactory = DefaultMediaSourceFactory(SmartHttpDataSourceFactory())
+            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(10))
 
         val exoPlayer = ExoPlayer.Builder(this)
             .setMediaSourceFactory(mediaSourceFactory)
@@ -47,7 +48,6 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             // Короткие просадки сети не должны обрывать трек.
-            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(10))
             .setBufferDurationsMs(
                 /* minBufferMs = */ 45_000,
                 /* maxBufferMs = */ 120_000,
