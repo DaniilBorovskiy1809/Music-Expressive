@@ -4,11 +4,14 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.expressive.music.MusicApp
+import com.expressive.music.data.model.Album
 import com.expressive.music.data.model.SearchGroup
 import com.expressive.music.data.model.Track
 import com.expressive.music.util.looksLikeUrl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,11 +25,13 @@ data class SearchState(
     val query: String = "",
     val sourceFilter: String? = null,
     val groups: List<SearchGroup> = emptyList(),
+    val albums: List<Album> = emptyList(),
     val loading: Boolean = false,
     val isUrlMode: Boolean = false,
     val error: String? = null,
 ) {
-    val isEmpty: Boolean get() = !loading && groups.all { it.tracks.isEmpty() } && error == null
+    val isEmpty: Boolean
+        get() = !loading && albums.isEmpty() && groups.all { it.tracks.isEmpty() } && error == null
 }
 
 class SearchViewModel(application: Application) : AndroidViewModel(application) {
@@ -62,7 +67,7 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
         searchJob = viewModelScope.launch {
             delay(if (looksLikeUrl(query)) 700 else 350)
             if (query.trim().length < 2 && !looksLikeUrl(query)) {
-                _state.value = _state.value.copy(groups = emptyList(), loading = false, isUrlMode = false)
+                _state.value = _state.value.copy(groups = emptyList(), albums = emptyList(), loading = false, isUrlMode = false)
                 return@launch
             }
             performSearch(query.trim())
@@ -97,21 +102,41 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
         val result = withContext(Dispatchers.IO) {
             runCatching {
                 if (!offline && looksLikeUrl(query)) {
-                    container.registry.resolveUrl(query)
+                    container.registry.resolveUrl(query) to emptyList<Album>()
                 } else {
-                    container.registry.search(query, sourceId = filter, limit = 25)
+                    coroutineScope {
+                        val albums = async {
+                            container.registry.searchAlbums(
+                                query = query,
+                                sourceId = filter,
+                                limit = 12,
+                            )
+                        }
+                        val groups = container.registry.search(
+                            query = query,
+                            sourceId = filter,
+                            limit = 25,
+                        )
+                        groups to albums.await()
+                    }
                 }
             }
         }
 
         result.fold(
-            onSuccess = { groups ->
-                _state.value = _state.value.copy(loading = false, groups = groups, error = null)
+            onSuccess = { (groups, albums) ->
+                _state.value = _state.value.copy(
+                    loading = false,
+                    groups = groups,
+                    albums = albums,
+                    error = null,
+                )
             },
             onFailure = { error ->
                 _state.value = _state.value.copy(
                     loading = false,
                     groups = emptyList(),
+                    albums = emptyList(),
                     error = error.message ?: "Ошибка источника",
                 )
             },
@@ -145,7 +170,7 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun download(track: Track) {
-        viewModelScope.launch { container.downloads.enqueue(track) }
+        viewModelScope.launch { container.downloads.request(track) }
     }
 
     fun playNext(track: Track) = container.player.playNext(track)

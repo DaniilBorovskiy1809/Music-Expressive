@@ -4,10 +4,13 @@ import android.content.Intent
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.expressive.music.MainActivity
+import com.expressive.music.data.net.Http
 
 /**
  * Фоновый сервис: уведомление с управлением, блокировка экрана,
@@ -26,7 +29,20 @@ class PlaybackService : MediaSessionService() {
             .setUsage(C.USAGE_MEDIA)
             .build()
 
+        // YouTube проверяет identity/referer даже у части googlevideo-потоков.
+        // Браузерные заголовки убирают «ошибку 153» и 403 при старте трека.
+        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent(Http.BROWSER_USER_AGENT)
+            .setDefaultRequestProperties(
+                mapOf(
+                    "Referer" to "https://www.youtube.com/",
+                    "Origin" to "https://www.youtube.com",
+                ),
+            )
+        val mediaSourceFactory = DefaultMediaSourceFactory(httpDataSourceFactory)
+
         val exoPlayer = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)

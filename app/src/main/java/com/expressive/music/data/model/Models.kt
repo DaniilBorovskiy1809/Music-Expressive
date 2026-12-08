@@ -43,6 +43,7 @@ data class Album(
     val trackCount: Int = 0,
     val year: Int? = null,
     val sourceId: String = SOURCE_LOCAL,
+    val sourceName: String = "",
 ) {
     companion object {
         const val SOURCE_LOCAL = "local"

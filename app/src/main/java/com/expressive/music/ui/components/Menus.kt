@@ -15,26 +15,34 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,7 +55,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.expressive.music.data.model.Playlist
 import com.expressive.music.data.model.Track
+import com.expressive.music.data.source.StreamInspector
+import com.expressive.music.data.source.StreamProbe
+import com.expressive.music.data.source.StreamQuality
+import com.expressive.music.ui.LocalAlbumNavigation
 import com.expressive.music.ui.theme.ExpressiveCorners
+import com.expressive.music.util.formatDuration
+import java.util.Locale
 
 /** Контекстное меню строки трека: очередь, загрузка, избранное, плейлист. */
 @Composable
@@ -61,6 +75,9 @@ fun TrackActionsMenu(
     onDelete: (() -> Unit)? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var showInfo by remember { mutableStateOf(false) }
+    val navigateToAlbum = LocalAlbumNavigation.current
+    val albumKey = track.albumKey
 
     Box {
         IconButton(onClick = { expanded = true }) {
@@ -86,6 +103,21 @@ fun TrackActionsMenu(
                 text = { Text("Добавить в очередь") },
                 leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
                 onClick = { expanded = false; onAddToQueue() },
+            )
+            if (!albumKey.isNullOrBlank()) {
+                DropdownMenuItem(
+                    text = { Text("Перейти к альбому") },
+                    leadingIcon = { Icon(Icons.Default.Album, contentDescription = null) },
+                    onClick = {
+                        expanded = false
+                        navigateToAlbum(albumKey)
+                    },
+                )
+            }
+            DropdownMenuItem(
+                text = { Text("Информация о треке") },
+                leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
+                onClick = { expanded = false; showInfo = true },
             )
             if (onAddToPlaylist != null) {
                 DropdownMenuItem(
@@ -122,7 +154,137 @@ fun TrackActionsMenu(
                 )
             }
         }
+
+        if (showInfo) {
+            TrackInfoDialog(track = track, onDismiss = { showInfo = false })
+        }
     }
+}
+
+/** Подробная информация об источнике и фактическом качестве потока. */
+@Composable
+fun TrackInfoDialog(track: Track, onDismiss: () -> Unit) {
+    var probe by remember(track.playbackUri) { mutableStateOf<StreamProbe?>(null) }
+    var loading by remember(track.playbackUri) { mutableStateOf(true) }
+    var failed by remember(track.playbackUri) { mutableStateOf(false) }
+
+    LaunchedEffect(track.playbackUri) {
+        loading = true
+        failed = false
+        val result = runCatching { StreamInspector.inspect(track) }.getOrNull()
+        probe = result
+        failed = result == null
+        loading = false
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(ExpressiveCorners.ExtraLarge),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = {
+            Column {
+                Text(
+                    text = track.title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = track.displayArtist,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        text = {
+            Column {
+                InfoRow("Источник", track.sourceName)
+                InfoRow("ID источника", track.sourceId)
+                InfoRow("Альбом", track.displayAlbum)
+                InfoRow("Длительность", if (track.isLive) "Эфир" else formatDuration(track.durationMs))
+                if (!track.year.isNullOrBlank()) InfoRow("Год", track.year)
+
+                DividerThin(modifier = Modifier.padding(vertical = 10.dp))
+
+                if (loading) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "Определяем качество потока…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    InfoRow("Провайдер потока", probe?.provider ?: track.sourceName)
+                    InfoRow("Качество", probe?.qualityLine() ?: if (failed) "недоступно" else "неизвестно")
+                    probe?.note?.let { InfoRow("Примечание", it) }
+                    if (probe?.preview == true) {
+                        Text(
+                            text = "Это 30-секундный отрывок. Полная версия доступна с Яндекс Плюсом.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                }
+
+                DividerThin(modifier = Modifier.padding(vertical = 10.dp))
+                InfoRow(
+                    label = "Поток",
+                    value = track.playbackUri.take(96) + if (track.playbackUri.length > 96) "…" else "",
+                    monospace = true,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Закрыть") }
+        },
+    )
+}
+
+@Composable
+private fun InfoRow(label: String, value: String, monospace: Boolean = false) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(132.dp),
+        )
+        Text(
+            text = value,
+            style = if (monospace) {
+                MaterialTheme.typography.labelSmall
+            } else {
+                MaterialTheme.typography.bodyMedium
+            },
+            fontWeight = if (monospace) FontWeight.Normal else FontWeight.Medium,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+private fun StreamProbe.qualityLine(): String {
+    val parts = buildList {
+        codec?.takeIf { it.isNotBlank() }?.let { add(it) }
+        bitrateKbps?.takeIf { it > 0 }?.let { add("$it kbps") }
+        sampleRateHz?.takeIf { it > 0 }?.let {
+            add(String.format(Locale.US, "%.1f kHz", it / 1000f))
+        }
+        bitDepth?.takeIf { it > 0 }?.let { add("$it bit") }
+    }
+    return parts.joinToString(" · ").ifBlank { "не удалось определить" }
 }
 
 /** Выбор плейлиста: список + быстрое создание (M3 ExtraLarge dialog). */
@@ -339,5 +501,178 @@ fun HintBar(text: String, modifier: Modifier = Modifier) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/**
+ * Красивый выбор качества перед скачиванием. Показывается только для
+ * источников, которые реально умеют отдавать несколько вариантов
+ * (Яндекс Музыка, Monochrome/TIDAL).
+ */
+@Composable
+fun DownloadQualityDialog(
+    track: Track,
+    initialQuality: StreamQuality,
+    onDismiss: () -> Unit,
+    onConfirm: (StreamQuality, Boolean) -> Unit,
+) {
+    var selected by remember(track.id, initialQuality) { mutableStateOf(initialQuality) }
+    var rememberChoice by remember(track.id) { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(ExpressiveCorners.ExtraLarge),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = {
+            Column {
+                Text(
+                    text = "Качество загрузки",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = track.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        },
+        text = {
+            Column {
+                StreamQuality.entries.forEach { quality ->
+                    QualityOption(
+                        quality = quality,
+                        selected = selected == quality,
+                        onClick = { selected = quality },
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+
+                if (track.sourceId == "yandex") {
+                    Text(
+                        text = "Без Яндекс Плюса доступен только 30-секундный отрывок.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+                if (selected == StreamQuality.LOSSLESS) {
+                    Text(
+                        text = "Если Lossless недоступен, автоматически скачается HIGH.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 14.dp)
+                        .clip(RoundedCornerShape(ExpressiveCorners.Large))
+                        .clickable { rememberChoice = !rememberChoice }
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Запомнить выбор",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "Не спрашивать в следующий раз",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = rememberChoice, onCheckedChange = { rememberChoice = it })
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(selected, rememberChoice) },
+                shape = CircleShape,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Download,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Скачать")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        },
+    )
+}
+
+@Composable
+private fun QualityOption(
+    quality: StreamQuality,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val container = if (selected) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHighest
+    }
+    val content = if (selected) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(ExpressiveCorners.Large))
+            .background(container)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = if (quality == StreamQuality.LOSSLESS) {
+                Icons.Default.Star
+            } else {
+                Icons.Default.GraphicEq
+            },
+            contentDescription = null,
+            tint = if (selected) content else MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = quality.label,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = content,
+            )
+            Text(
+                text = quality.hint,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (selected) {
+                    content.copy(alpha = 0.75f)
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+        }
+        if (selected) {
+            Icon(
+                imageVector = Icons.Default.Check,
+                contentDescription = "Выбрано",
+                tint = content,
+                modifier = Modifier.size(20.dp),
+            )
+        }
     }
 }

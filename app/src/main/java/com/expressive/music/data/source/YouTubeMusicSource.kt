@@ -1,5 +1,6 @@
 package com.expressive.music.data.source
 
+import com.expressive.music.data.model.Album
 import com.expressive.music.data.model.Track
 import com.expressive.music.data.net.Http
 import kotlinx.coroutines.async
@@ -64,6 +65,15 @@ class YouTubeMusicSource : MusicSource {
         }
 
         return emptyList()
+    }
+
+    override suspend fun searchAlbums(query: String, limit: Int): List<Album> =
+        NewPipeBridge.searchAlbums(id, query, limit)
+
+    override suspend fun albumTracks(albumKey: String): List<Track> {
+        val url = albumKey.substringAfter('|', "").trim()
+        if (url.isBlank()) return emptyList()
+        return NewPipeBridge.playlistTracks(id, url)
     }
 
     override suspend fun resolveUrl(url: String): List<Track> {
@@ -175,7 +185,7 @@ class YouTubeMusicSource : MusicSource {
                         )
                         val durationText = extractSimpleText(renderer["lengthText"])
                         val durationMs = parseDurationMs(durationText)
-                        val thumb = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+                        val thumb = NewPipeBridge.ytThumbnail(videoId)
                         if (title.isNotBlank()) {
                             out += Candidate(videoId, title, artist, thumb, durationMs)
                         }
@@ -201,10 +211,11 @@ class YouTubeMusicSource : MusicSource {
         videoId: String,
         fallback: Candidate? = null,
     ): Track? {
-        // Пробуем ANDROID_VR и IOS клиенты — они отдают прямые audio URL без подписи
+        // Актуальные WEB-клиенты. Устаревшие ANDROID_VR/IOS больше не отдают
+        // прямые ссылки без PoToken и провоцируют ошибку 153/403.
         val clients = listOf(
-            Triple("ANDROID_VR", "1.60.19", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"),
-            Triple("IOS", "19.45.4", "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)"),
+            Triple("WEB", "2.20241120.01.00", Http.BROWSER_USER_AGENT),
+            Triple("WEB_REMIX", "1.20241120.01.00", Http.BROWSER_USER_AGENT),
         )
 
         for ((clientName, clientVersion, ua) in clients) {
@@ -228,8 +239,10 @@ class YouTubeMusicSource : MusicSource {
                 .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
                 .post(payload.toRequestBody(jsonMediaType))
                 .header("User-Agent", ua)
-                .header("X-YouTube-Client-Name", if (clientName == "IOS") "5" else "28")
+                .header("X-YouTube-Client-Name", if (clientName == "WEB") "1" else "67")
                 .header("X-YouTube-Client-Version", clientVersion)
+                .header("Origin", "https://www.youtube.com")
+                .header("Referer", "https://www.youtube.com/")
                 .build()
 
             val track = runCatching {
@@ -259,7 +272,7 @@ class YouTubeMusicSource : MusicSource {
                     val artist = fallback?.artist ?: cleanArtist(details?.str("author") ?: "Неизвестный")
                     val durationMs = fallback?.durationMs
                         ?: details?.str("lengthSeconds")?.toLongOrNull()?.times(1000L)
-                    val artwork = fallback?.artwork ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+                    val artwork = fallback?.artwork ?: NewPipeBridge.ytThumbnail(videoId)
 
                     Track(
                         id = "ytmusic:$videoId",

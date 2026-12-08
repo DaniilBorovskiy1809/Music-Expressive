@@ -1,5 +1,6 @@
 package com.expressive.music.data.source
 
+import com.expressive.music.data.model.Album
 import com.expressive.music.data.model.Track
 import com.expressive.music.data.net.Http
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +17,8 @@ import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
 import org.schabi.newpipe.extractor.search.SearchInfo
+import org.schabi.newpipe.extractor.playlist.PlaylistInfo
+import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.util.concurrent.ConcurrentHashMap
@@ -33,7 +36,14 @@ object NewPipeBridge {
     private var initialized = false
 
     private val streamUrlCache = ConcurrentHashMap<String, Pair<String, Long>>()
+    private val probeCache = ConcurrentHashMap<String, AudioProbe>()
     private const val CACHE_TTL_MS = 45 * 60 * 1000L
+
+    data class AudioProbe(
+        val url: String,
+        val codec: String?,
+        val bitrateKbps: Int?,
+    )
 
     fun ensureInitialized() {
         if (initialized) return
@@ -52,7 +62,8 @@ object NewPipeBridge {
     fun isLazyUri(uri: String): Boolean =
         uri.startsWith(PREFIX_YTMUSIC) ||
             uri.startsWith(PREFIX_SOUNDCLOUD) ||
-            uri.startsWith(MonochromeTidalSource.PREFIX)
+            uri.startsWith(MonochromeTidalSource.PREFIX) ||
+            uri.startsWith(YandexMusicSource.PREFIX)
 
     suspend fun searchYouTubeMusic(query: String, limit: Int = 20): List<Track> = withContext(Dispatchers.IO) {
         ensureInitialized()
@@ -76,6 +87,70 @@ object NewPipeBridge {
         if (query.isBlank()) return@withContext emptyList()
         runCatching {
             searchService(ServiceList.SoundCloud, query, listOf("tracks"), limit)
+        }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Альбомы/релизы через NewPipe:
+     *  - YouTube Music: фильтр `music_albums` (альбом = плейлист);
+     *  - SoundCloud: фильтр `playlists` (сет = релиз).
+     */
+    suspend fun searchAlbums(
+        sourceId: String,
+        query: String,
+        limit: Int = 12,
+    ): List<Album> = withContext(Dispatchers.IO) {
+        ensureInitialized()
+        if (query.isBlank()) return@withContext emptyList()
+        val isYoutube = sourceId == "ytmusic"
+        val service = if (isYoutube) ServiceList.YouTube else ServiceList.SoundCloud
+        val filter = if (isYoutube) listOf("music_albums") else listOf("playlists")
+        val sourceTitle = if (isYoutube) "YouTube Music" else "SoundCloud"
+
+        runCatching {
+            val handler = service.searchQHFactory.fromQuery(query, filter, "")
+            val info = SearchInfo.getInfo(service, handler)
+            info.relatedItems
+                .filterIsInstance<PlaylistInfoItem>()
+                .take(limit)
+                .mapNotNull { item ->
+                    val url = item.url?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    val title = item.name?.trim()?.takeIf { it.isNotBlank() }
+                        ?: return@mapNotNull null
+                    Album(
+                        key = "$sourceId|$url",
+                        title = title,
+                        artist = cleanArtist(item.uploaderName.orEmpty())
+                            .ifBlank { sourceTitle },
+                        artworkUri = hiResThumbnail(
+                            item.thumbnails.maxByOrNull { it.width }?.url,
+                        ),
+                        trackCount = item.streamCount.coerceAtLeast(0).toInt(),
+                        sourceId = sourceId,
+                        sourceName = sourceTitle,
+                    )
+                }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun playlistTracks(
+        sourceId: String,
+        playlistUrl: String,
+    ): List<Track> = withContext(Dispatchers.IO) {
+        ensureInitialized()
+        if (playlistUrl.isBlank()) return@withContext emptyList()
+        val isYoutube = sourceId == "ytmusic"
+        val service = if (isYoutube) ServiceList.YouTube else ServiceList.SoundCloud
+        runCatching {
+            val targetUrl = if (isYoutube) {
+                playlistUrl.replace("music.youtube.com", "www.youtube.com")
+            } else {
+                playlistUrl
+            }
+            val info = PlaylistInfo.getInfo(service, targetUrl)
+            info.relatedItems
+                .filterIsInstance<StreamInfoItem>()
+                .mapNotNull { mapStreamItem(it, isYoutube) }
         }.getOrDefault(emptyList())
     }
 
@@ -145,16 +220,23 @@ object NewPipeBridge {
         null
     }
 
-    suspend fun resolveTrack(track: Track): Track {
+    suspend fun resolveTrack(track: Track, quality: StreamQuality? = null): Track {
         if (!isLazyUri(track.playbackUri)) return track
-        val resolved = resolvePlayableUrl(track.playbackUri) ?: return track
+        val resolved = resolvePlayableUrl(track.playbackUri, quality = quality) ?: return track
         return track.copy(playbackUri = resolved)
     }
 
-    suspend fun resolvePlayableUrl(lazyUri: String, forceRefresh: Boolean = false): String? = withContext(Dispatchers.IO) {
+    suspend fun resolvePlayableUrl(
+        lazyUri: String,
+        forceRefresh: Boolean = false,
+        quality: StreamQuality? = null,
+    ): String? = withContext(Dispatchers.IO) {
         if (!isLazyUri(lazyUri)) return@withContext lazyUri
         if (lazyUri.startsWith(MonochromeTidalSource.PREFIX)) {
-            return@withContext MonochromeTidalSource.resolvePlayableUrl(lazyUri)
+            return@withContext MonochromeTidalSource.resolvePlayableUrl(lazyUri, forceRefresh, quality)
+        }
+        if (lazyUri.startsWith(YandexMusicSource.PREFIX)) {
+            return@withContext YandexMusicSource.resolvePlayableUrl(lazyUri, forceRefresh, quality)
         }
 
         val now = System.currentTimeMillis()
@@ -164,6 +246,7 @@ object NewPipeBridge {
             }
         } else {
             streamUrlCache.remove(lazyUri)
+            probeCache.remove(lazyUri)
         }
 
         ensureInitialized()
@@ -179,9 +262,9 @@ object NewPipeBridge {
             else -> return@withContext lazyUri
         }
 
-        val streamUrl = runCatching {
+        val probe = runCatching {
             val info = StreamInfo.getInfo(service, targetUrl)
-            val best = info.audioStreams
+            info.audioStreams
                 .filter { !it.content.isNullOrBlank() }
                 .sortedWith(
                     compareByDescending<org.schabi.newpipe.extractor.stream.AudioStream> {
@@ -190,13 +273,60 @@ object NewPipeBridge {
                     }.thenByDescending { it.averageBitrate },
                 )
                 .firstOrNull()
-            best?.content
+                ?.let { best ->
+                    val content = best.content?.takeIf { it.isNotBlank() } ?: return@let null
+                    AudioProbe(
+                        url = content,
+                        codec = best.format?.suffix?.uppercase(),
+                        bitrateKbps = best.averageBitrate.takeIf { it > 0 },
+                    )
+                }
         }.getOrNull()
 
-        if (!streamUrl.isNullOrBlank()) {
-            streamUrlCache[lazyUri] = streamUrl to now
+        if (probe != null) {
+            streamUrlCache[lazyUri] = probe.url to now
+            probeCache[lazyUri] = probe
         }
-        streamUrl
+        probe?.url
+    }
+
+    suspend fun inspect(lazyUri: String): StreamProbe? = withContext(Dispatchers.IO) {
+        if (!isLazyUri(lazyUri)) return@withContext null
+        if (lazyUri.startsWith(YandexMusicSource.PREFIX)) {
+            return@withContext YandexMusicSource.inspect(lazyUri)
+        }
+        if (lazyUri.startsWith(MonochromeTidalSource.PREFIX)) {
+            return@withContext MonochromeTidalSource.inspect(lazyUri)
+        }
+
+        val provider = when {
+            lazyUri.startsWith(PREFIX_YTMUSIC) -> "YouTube Music"
+            lazyUri.startsWith(PREFIX_SOUNDCLOUD) -> "SoundCloud"
+            else -> "Онлайн"
+        }
+
+        val now = System.currentTimeMillis()
+        probeCache[lazyUri]?.let { probe ->
+            val cachedAt = streamUrlCache[lazyUri]?.second ?: 0L
+            if (now - cachedAt < CACHE_TTL_MS) {
+                return@withContext StreamProbe(
+                    provider = provider,
+                    codec = probe.codec,
+                    bitrateKbps = probe.bitrateKbps,
+                    resolvedUrl = probe.url,
+                )
+            }
+        }
+
+        resolvePlayableUrl(lazyUri)
+        probeCache[lazyUri]?.let { probe ->
+            StreamProbe(
+                provider = provider,
+                codec = probe.codec,
+                bitrateKbps = probe.bitrateKbps,
+                resolvedUrl = probe.url,
+            )
+        }
     }
 
     private fun searchService(
@@ -212,40 +342,56 @@ object NewPipeBridge {
         return info.relatedItems
             .filterIsInstance<StreamInfoItem>()
             .take(limit)
-            .mapNotNull { item ->
-                val url = item.url?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                val title = item.name?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                val artist = cleanArtist(item.uploaderName.orEmpty())
-                val durationMs = item.duration.takeIf { it > 0 }?.times(1000L)
-                val artwork = item.thumbnails.maxByOrNull { it.width }?.url
+            .mapNotNull { item -> mapStreamItem(item, isYoutube) }
+    }
 
-                if (isYoutube) {
-                    val vid = extractVideoId(url) ?: url
-                    Track(
-                        id = "ytmusic:$vid",
-                        title = title,
-                        artist = artist,
-                        album = null,
-                        durationMs = durationMs,
-                        artworkUri = artwork ?: "https://i.ytimg.com/vi/$vid/hqdefault.jpg",
-                        playbackUri = PREFIX_YTMUSIC + vid,
-                        sourceId = "ytmusic",
-                        sourceName = "YouTube Music",
-                    )
-                } else {
-                    Track(
-                        id = "sc:${url.hashCode().toUInt()}",
-                        title = title,
-                        artist = artist,
-                        album = null,
-                        durationMs = durationMs,
-                        artworkUri = artwork,
-                        playbackUri = PREFIX_SOUNDCLOUD + url,
-                        sourceId = "soundcloud",
-                        sourceName = "SoundCloud",
-                    )
-                }
-            }
+    private fun mapStreamItem(item: StreamInfoItem, isYoutube: Boolean): Track? {
+        val url = item.url?.takeIf { it.isNotBlank() } ?: return null
+        val title = item.name?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        val artist = cleanArtist(item.uploaderName.orEmpty())
+        val durationMs = item.duration.takeIf { it > 0 }?.times(1000L)
+        val artwork = hiResThumbnail(item.thumbnails.maxByOrNull { it.width }?.url)
+
+        return if (isYoutube) {
+            val vid = extractVideoId(url) ?: url
+            Track(
+                id = "ytmusic:$vid",
+                title = title,
+                artist = artist,
+                album = null,
+                durationMs = durationMs,
+                artworkUri = artwork ?: ytThumbnail(vid),
+                playbackUri = PREFIX_YTMUSIC + vid,
+                sourceId = "ytmusic",
+                sourceName = "YouTube Music",
+            )
+        } else {
+            Track(
+                id = "sc:${url.hashCode().toUInt()}",
+                title = title,
+                artist = artist,
+                album = null,
+                durationMs = durationMs,
+                artworkUri = artwork,
+                playbackUri = PREFIX_SOUNDCLOUD + url,
+                sourceId = "soundcloud",
+                sourceName = "SoundCloud",
+            )
+        }
+    }
+
+    /** YouTube отдаёт квадратные обложки в hi-res по этому шаблону. */
+    fun ytThumbnail(videoId: String): String =
+        "https://i.ytimg.com/vi/$videoId/maxresdefault.jpg"
+
+    /** Апгрейд стандартных превью YouTube/SoundCloud до максимального размера. */
+    fun hiResThumbnail(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        return url
+            .replace("/hqdefault.", "/maxresdefault.")
+            .replace("/sddefault.", "/maxresdefault.")
+            .replace("/mqdefault.", "/maxresdefault.")
+            .replace("/default.", "/maxresdefault.")
     }
 
     private val ytIdRegex = Regex("""(?:v=|youtu\.be/|shorts/|embed/)([A-Za-z0-9_-]{11})""")
@@ -265,10 +411,15 @@ object NewPipeBridge {
                 values.forEach { v -> builder.addHeader(name, v) }
             }
             if (request.headers()["User-Agent"].isNullOrEmpty()) {
-                builder.header(
-                    "User-Agent",
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
-                )
+                builder.header("User-Agent", Http.BROWSER_USER_AGENT)
+            }
+            if (request.url().contains("youtube.com") || request.url().contains("googlevideo.com")) {
+                if (request.headers()["Referer"].isNullOrEmpty()) {
+                    builder.header("Referer", "https://www.youtube.com/")
+                }
+                if (request.headers()["Origin"].isNullOrEmpty()) {
+                    builder.header("Origin", "https://www.youtube.com")
+                }
             }
             val data = request.dataToSend()
             when (request.httpMethod().uppercase()) {

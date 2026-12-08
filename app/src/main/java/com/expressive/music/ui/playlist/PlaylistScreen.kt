@@ -203,7 +203,7 @@ fun PlaylistScreen(
                                 onPlayNext = { container?.player?.playNext(track) },
                                 onAddToQueue = { container?.player?.addToQueue(track) },
                                 onDownload = if (track.isLocal) null else {
-                                    { scope.launch { container?.downloads?.enqueue(track) } }
+                                    { scope.launch { container?.downloads?.request(track) } }
                                 },
                                 onDelete = { viewModel.removeFromPlaylist(track) },
                             )

@@ -213,7 +213,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun download() {
         val track = playerState.value.current ?: return
-        viewModelScope.launch { container.downloads.enqueue(track) }
+        viewModelScope.launch { container.downloads.request(track) }
     }
 
     fun addToQueue(track: Track) = controller.addToQueue(track)

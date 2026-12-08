@@ -23,6 +23,14 @@ class MusicApp : Application() {
             container.preferences.showLocalDeviceMusic.collect { }
         }
 
+        // держим глобальные настройки качества и токен Яндекс Музыки в актуальном состоянии
+        appScope.launch {
+            container.preferences.streamQuality.collect { }
+        }
+        appScope.launch {
+            container.preferences.yandexToken.collect { }
+        }
+
         // запоминаем последний трек и ведём статистику прослушиваний
         container.player.onTrackChanged = { track ->
             appScope.launch {

@@ -102,11 +102,18 @@ fun Artwork(
                 modifier = Modifier.size(size * 0.44f),
             )
         } else {
+            var model by remember(url) { mutableStateOf(url) }
             AsyncImage(
-                model = url,
+                model = model,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
+                onError = {
+                    // maxresdefault есть не у всех видео — мягко откатываемся на hqdefault.
+                    if (model.contains("maxresdefault")) {
+                        model = model.replace("maxresdefault", "hqdefault")
+                    }
+                },
             )
         }
     }

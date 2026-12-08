@@ -7,14 +7,21 @@ import com.expressive.music.BuildConfig
 import com.expressive.music.MusicApp
 import com.expressive.music.data.db.DownloadEntity
 import com.expressive.music.data.repo.ListeningStats
+import com.expressive.music.data.source.StreamQuality
+import com.expressive.music.data.source.YandexDeviceCode
+import com.expressive.music.data.source.YandexMusicSource
+import com.expressive.music.data.source.YandexPollResult
 import com.expressive.music.data.update.AppUpdater
 import com.expressive.music.data.update.UpdateInfo
 import com.expressive.music.playback.EqPreset
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -35,6 +42,19 @@ data class SettingsUiState(
     val availableUpdate: UpdateInfo? = null,
     val updateProgress: Float? = null,
     val statusMessage: String? = null,
+    val streamQuality: StreamQuality = StreamQuality.HIGH,
+    val downloadQuality: StreamQuality = StreamQuality.HIGH,
+    val askDownloadQuality: Boolean = true,
+    val parallelDownloads: Boolean = false,
+    val downloads: List<DownloadEntity> = emptyList(),
+    val downloadsActiveCount: Int = 0,
+    val yandexToken: String = "",
+    val yandexLogin: String? = null,
+    val yandexHasPlus: Boolean? = null,
+    val yandexChecking: Boolean = false,
+    val yandexError: String? = null,
+    val yandexDeviceCode: YandexDeviceCode? = null,
+    val yandexAuthPending: Boolean = false,
 )
 
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
@@ -68,7 +88,15 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             container.downloads.observe().collect { rows ->
                 val done = rows.count { it.status == DownloadEntity.STATUS_DONE }
-                _state.value = _state.value.copy(downloadsCount = done)
+                val active = rows.count {
+                    it.status == DownloadEntity.STATUS_QUEUED ||
+                        it.status == DownloadEntity.STATUS_RUNNING
+                }
+                _state.value = _state.value.copy(
+                    downloadsCount = done,
+                    downloads = rows,
+                    downloadsActiveCount = active,
+                )
             }
         }
         viewModelScope.launch {
@@ -91,7 +119,183 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 _state.value = _state.value.copy(dislikedCount = ids.size)
             }
         }
+        viewModelScope.launch {
+            container.preferences.streamQuality.collect { quality ->
+                _state.value = _state.value.copy(streamQuality = quality)
+            }
+        }
+        viewModelScope.launch {
+            container.preferences.downloadQuality.collect { quality ->
+                _state.value = _state.value.copy(downloadQuality = quality)
+            }
+        }
+        viewModelScope.launch {
+            container.preferences.askDownloadQuality.collect { enabled ->
+                _state.value = _state.value.copy(askDownloadQuality = enabled)
+            }
+        }
+        viewModelScope.launch {
+            container.preferences.parallelDownloads.collect { enabled ->
+                _state.value = _state.value.copy(parallelDownloads = enabled)
+            }
+        }
+        viewModelScope.launch {
+            container.preferences.yandexToken.collect { token ->
+                val normalized = token.orEmpty()
+                _state.value = _state.value.copy(yandexToken = normalized)
+                refreshYandexStatus(normalized)
+            }
+        }
         refreshCacheSize()
+    }
+
+    fun setStreamQuality(quality: StreamQuality) {
+        viewModelScope.launch { container.preferences.setStreamQuality(quality) }
+    }
+
+    fun setDownloadQuality(quality: StreamQuality) {
+        viewModelScope.launch { container.preferences.setDownloadQuality(quality) }
+    }
+
+    fun setAskDownloadQuality(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setAskDownloadQuality(enabled) }
+    }
+
+    fun setParallelDownloads(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setParallelDownloads(enabled) }
+    }
+
+    fun retryDownload(trackId: String) {
+        viewModelScope.launch {
+            container.downloads.retry(trackId)
+            _state.value = _state.value.copy(statusMessage = "Загрузка добавлена в очередь")
+        }
+    }
+
+    fun retryAllFailed() {
+        viewModelScope.launch { container.downloads.retryAllFailed() }
+    }
+
+    fun cancelDownload(trackId: String) {
+        container.downloads.cancel(trackId)
+    }
+
+    fun removeDownload(trackId: String) {
+        viewModelScope.launch { container.downloads.remove(trackId) }
+    }
+
+    fun cancelAllDownloads() {
+        container.downloads.cancelAll()
+    }
+
+    // ---------------------------------------------------------------- Яндекс
+
+    private var yandexCheckJob: Job? = null
+    private var deviceAuthJob: Job? = null
+
+    private fun refreshYandexStatus(token: String) {
+        yandexCheckJob?.cancel()
+        if (token.isBlank()) {
+            _state.value = _state.value.copy(
+                yandexLogin = null,
+                yandexHasPlus = null,
+                yandexChecking = false,
+                yandexError = null,
+            )
+            return
+        }
+        yandexCheckJob = viewModelScope.launch {
+            _state.value = _state.value.copy(yandexChecking = true, yandexError = null)
+            val status = YandexMusicSource.accountStatus(token)
+            _state.value = _state.value.copy(
+                yandexChecking = false,
+                yandexLogin = status.login,
+                yandexHasPlus = status.hasPlus,
+                yandexError = status.error,
+            )
+        }
+    }
+
+    fun setYandexToken(token: String) {
+        viewModelScope.launch {
+            container.preferences.setYandexToken(token)
+            if (token.isBlank()) {
+                _state.value = _state.value.copy(statusMessage = "Токен Яндекс Музыки удалён")
+            } else {
+                _state.value = _state.value.copy(statusMessage = "Токен Яндекс Музыки сохранён")
+            }
+        }
+    }
+
+    fun clearYandexToken() = setYandexToken("")
+
+    fun dismissYandexError() {
+        _state.value = _state.value.copy(yandexError = null)
+    }
+
+    fun startYandexDeviceAuth() {
+        if (deviceAuthJob?.isActive == true) return
+        deviceAuthJob = viewModelScope.launch {
+            _state.value = _state.value.copy(
+                yandexAuthPending = true,
+                yandexDeviceCode = null,
+                yandexError = null,
+            )
+            val code = YandexMusicSource.requestDeviceCode()
+            if (code == null) {
+                _state.value = _state.value.copy(
+                    yandexAuthPending = false,
+                    yandexDeviceCode = null,
+                    yandexError = "Не удалось получить код для входа в Яндекс",
+                )
+                return@launch
+            }
+            _state.value = _state.value.copy(yandexDeviceCode = code)
+            val deadline = System.currentTimeMillis() + code.expiresIn.coerceAtLeast(30) * 1000L
+            val intervalMs = code.interval.coerceAtLeast(3) * 1000L
+
+            while (isActive && _state.value.yandexAuthPending && System.currentTimeMillis() < deadline) {
+                delay(intervalMs)
+                if (!isActive || !_state.value.yandexAuthPending) break
+                when (val result = YandexMusicSource.pollDeviceToken(code.deviceCode)) {
+                    is YandexPollResult.Token -> {
+                        container.preferences.setYandexToken(result.accessToken)
+                        _state.value = _state.value.copy(
+                            yandexAuthPending = false,
+                            yandexDeviceCode = null,
+                            statusMessage = "Яндекс Музыка подключена",
+                        )
+                        return@launch
+                    }
+                    YandexPollResult.Pending -> Unit
+                    is YandexPollResult.Error -> {
+                        _state.value = _state.value.copy(
+                            yandexAuthPending = false,
+                            yandexDeviceCode = null,
+                            yandexError = result.message,
+                        )
+                        return@launch
+                    }
+                }
+            }
+
+            if (_state.value.yandexAuthPending) {
+                _state.value = _state.value.copy(
+                    yandexAuthPending = false,
+                    yandexDeviceCode = null,
+                    yandexError = "Код входа истёк — попробуйте снова",
+                )
+            }
+        }
+    }
+
+    fun cancelYandexDeviceAuth() {
+        _state.value = _state.value.copy(
+            yandexAuthPending = false,
+            yandexDeviceCode = null,
+        )
+        deviceAuthJob?.cancel()
+        deviceAuthJob = null
     }
 
     fun setOfflineMode(enabled: Boolean) {

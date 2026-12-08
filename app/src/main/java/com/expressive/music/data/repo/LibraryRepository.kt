@@ -83,11 +83,13 @@ class LibraryRepository(
                 if (localItems.isNotEmpty()) return enrich(localItems)
             }
         }
-        return allTracks().filter { track ->
-            track.albumKey == albumKey ||
-                (!track.album.isNullOrBlank() &&
-                    LocalSource.syntheticAlbumKey(track.album, track.artist) == albumKey)
-        }
+        return enrich(
+            allTracks().filter { track ->
+                track.albumKey == albumKey ||
+                    (!track.album.isNullOrBlank() &&
+                        LocalSource.syntheticAlbumKey(track.album, track.artist) == albumKey)
+            }
+        )
     }
 
     suspend fun searchLocal(query: String, limit: Int = 200): List<Track> = enrich(local.search(query, limit))
@@ -188,7 +190,8 @@ class LibraryRepository(
         val cache = covers.all()
         if (cache.isEmpty()) return tracks
         return tracks.map { track ->
-            val localCover = cache[track.lyricsKey]
+            // Сначала общая обложка альбома, затем персональный кэш трека.
+            val localCover = track.albumKey?.let(cache::get) ?: cache[track.lyricsKey]
             if (localCover != null && track.artworkUri != localCover) {
                 track.copy(artworkUri = localCover)
             } else {

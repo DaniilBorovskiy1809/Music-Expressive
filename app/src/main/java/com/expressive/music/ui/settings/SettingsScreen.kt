@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FolderOff
@@ -38,10 +40,14 @@ import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,7 +63,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.expressive.music.data.db.DownloadEntity
 import com.expressive.music.data.repo.TrackStat
+import com.expressive.music.data.source.StreamQuality
 import com.expressive.music.playback.EqPreset
 import com.expressive.music.ui.components.Chip
 import com.expressive.music.ui.components.ConfirmDialog
@@ -80,6 +88,17 @@ fun SettingsScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     var activeTab by remember { mutableStateOf(SettingsTab.SETTINGS) }
     var confirmResetStats by remember { mutableStateOf(false) }
+    var showYandexTokenDialog by remember { mutableStateOf(false) }
+    var yandexTokenInput by remember { mutableStateOf("") }
+    var showYandexDeviceDialog by remember { mutableStateOf(false) }
+    var showDownloadQueue by remember { mutableStateOf(false) }
+
+    androidx.compose.runtime.LaunchedEffect(state.yandexToken) {
+        if (state.yandexToken.isNotBlank()) {
+            showYandexDeviceDialog = false
+            showYandexTokenDialog = false
+        }
+    }
 
     val tabItems = remember {
         listOf(
@@ -201,7 +220,240 @@ fun SettingsScreen(
                 }
             }
 
-            // Section 1.5: Sound & Equalizer (Spotify / Yandex Music signature)
+            // Section 1.5: Streaming quality & Yandex Music
+            item {
+                SectionTitle("Качество и источники")
+                Spacer(modifier = Modifier.height(8.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(ExpressiveCorners.ExtraLarge))
+                        .background(MaterialTheme.colorScheme.surfaceContainer),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = "Качество стриминга",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Применяется к TIDAL/Monochrome и Яндекс Музыке",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            StreamQuality.entries.forEach { quality ->
+                                Chip(
+                                    label = quality.label,
+                                    selected = state.streamQuality == quality,
+                                    onClick = { viewModel.setStreamQuality(quality) },
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = state.streamQuality.hint,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SettingIconBadge(icon = Icons.Default.MusicNote)
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Яндекс Музыка",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = when {
+                                    state.yandexToken.isBlank() -> "Не подключено · только 30-сек превью"
+                                    state.yandexChecking -> "Проверяем аккаунт…"
+                                    state.yandexHasPlus == true ->
+                                        state.yandexLogin?.let { "Подключено: $it · Плюс активен" }
+                                            ?: "Яндекс Плюс активен"
+                                    state.yandexHasPlus == false ->
+                                        state.yandexLogin?.let { "Подключено: $it · без Плюса" }
+                                            ?: "Подключено · без Плюса"
+                                    else -> state.yandexLogin?.let { "Подключено: $it" } ?: "Подключено"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        if (state.yandexChecking) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (state.yandexHasPlus == true) {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHighest
+                                        },
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    text = when {
+                                        state.yandexToken.isBlank() -> "Выкл"
+                                        state.yandexHasPlus == true -> "Plus"
+                                        state.yandexHasPlus == false -> "30 сек"
+                                        else -> "?"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (state.yandexHasPlus == true) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    if (state.yandexToken.isBlank() || state.yandexHasPlus == false) {
+                        Text(
+                            text = "Без Яндекс Плюса доступны только 30-секундные отрывки.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                        )
+                    }
+
+                    DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
+                    ActionSettingRow(
+                        icon = Icons.Default.Refresh,
+                        title = "Войти по коду",
+                        subtitle = "Откройте ya.ru/device и введите код",
+                        onClick = {
+                            showYandexDeviceDialog = true
+                            viewModel.startYandexDeviceAuth()
+                        },
+                    )
+                    DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
+                    ActionSettingRow(
+                        icon = Icons.Default.Download,
+                        title = "Вставить OAuth-токен",
+                        subtitle = "Если у вас уже есть готовый токен",
+                        onClick = {
+                            yandexTokenInput = state.yandexToken
+                            showYandexTokenDialog = true
+                        },
+                    )
+                    if (state.yandexToken.isNotBlank()) {
+                        DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
+                        ActionSettingRow(
+                            icon = Icons.Default.Close,
+                            title = "Отключить Яндекс Музыку",
+                            subtitle = "Удалить сохранённый токен",
+                            onClick = viewModel::clearYandexToken,
+                        )
+                    }
+
+                    state.yandexError?.let { error ->
+                        Text(
+                            text = error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                        )
+                    }
+                }
+            }
+
+            // Section 1.6: Downloads
+            item {
+                SectionTitle("Загрузки")
+                Spacer(modifier = Modifier.height(8.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(ExpressiveCorners.ExtraLarge))
+                        .background(MaterialTheme.colorScheme.surfaceContainer),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = "Качество загрузок",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Для Яндекс Музыки и TIDAL/Monochrome",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            StreamQuality.entries.forEach { quality ->
+                                Chip(
+                                    label = quality.label,
+                                    selected = state.downloadQuality == quality,
+                                    onClick = { viewModel.setDownloadQuality(quality) },
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = state.downloadQuality.hint,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
+                    ToggleSettingRow(
+                        icon = Icons.Default.Download,
+                        title = "Спрашивать качество",
+                        subtitle = "Показывать выбор перед каждой загрузкой",
+                        checked = state.askDownloadQuality,
+                        onCheckedChange = viewModel::setAskDownloadQuality,
+                    )
+                    DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
+                    ToggleSettingRow(
+                        icon = Icons.Default.GraphicEq,
+                        title = "Многопоточная загрузка",
+                        subtitle = "Эксперимент: несколько треков одновременно",
+                        checked = state.parallelDownloads,
+                        onCheckedChange = viewModel::setParallelDownloads,
+                    )
+                    DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
+                    ActionSettingRow(
+                        icon = Icons.Default.QueueMusic,
+                        title = "Очередь загрузок",
+                        subtitle = when {
+                            state.downloadsActiveCount > 0 ->
+                                "${state.downloadsActiveCount} в процессе · ${state.downloadsCount} готово"
+                            state.downloads.isNotEmpty() ->
+                                "${state.downloads.size} в списке · ${state.downloadsCount} готово"
+                            else -> "Пока пусто"
+                        },
+                        badgeText = state.downloads.size.toString(),
+                        onClick = { showDownloadQueue = true },
+                    )
+                }
+            }
+
+            // Section 1.6: Sound & Equalizer
             item {
                 SectionTitle("Звук и эквалайзер")
                 Spacer(modifier = Modifier.height(8.dp))
@@ -434,6 +686,278 @@ fun SettingsScreen(
             onConfirm = viewModel::resetStats,
             onDismiss = { confirmResetStats = false },
         )
+    }
+
+    if (showYandexTokenDialog) {
+        AlertDialog(
+            onDismissRequest = { showYandexTokenDialog = false },
+            title = { Text("OAuth-токен Яндекса") },
+            text = {
+                Column {
+                    Text(
+                        text = "Вставьте токен из Яндекс Музыки. Без Плюса источник отдаёт только 30-секундные отрывки.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = yandexTokenInput,
+                        onValueChange = { yandexTokenInput = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("Токен") },
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.setYandexToken(yandexTokenInput)
+                        showYandexTokenDialog = false
+                    },
+                    enabled = yandexTokenInput.isNotBlank(),
+                ) {
+                    Text("Сохранить")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showYandexTokenDialog = false }) {
+                    Text("Отмена")
+                }
+            },
+        )
+    }
+
+    if (showYandexDeviceDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showYandexDeviceDialog = false
+                viewModel.cancelYandexDeviceAuth()
+            },
+            title = { Text("Вход в Яндекс Музыку") },
+            text = {
+                val code = state.yandexDeviceCode
+                Column {
+                    if (code == null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text("Получаем код…")
+                        }
+                    } else {
+                        Text(
+                            text = "Откройте ${code.verificationUrl} и введите код:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = code.userCode,
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Black,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = "Ожидаем подтверждение…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showYandexDeviceDialog = false
+                        viewModel.cancelYandexDeviceAuth()
+                    },
+                ) {
+                    Text("Отмена")
+                }
+            },
+        )
+    }
+
+    if (showDownloadQueue) {
+        DownloadQueueDialog(
+            downloads = state.downloads,
+            onDismiss = { showDownloadQueue = false },
+            onRetry = viewModel::retryDownload,
+            onCancel = viewModel::cancelDownload,
+            onRemove = viewModel::removeDownload,
+            onRetryAll = viewModel::retryAllFailed,
+            onCancelAll = viewModel::cancelAllDownloads,
+        )
+    }
+}
+
+@Composable
+private fun DownloadQueueDialog(
+    downloads: List<DownloadEntity>,
+    onDismiss: () -> Unit,
+    onRetry: (String) -> Unit,
+    onCancel: (String) -> Unit,
+    onRemove: (String) -> Unit,
+    onRetryAll: () -> Unit,
+    onCancelAll: () -> Unit,
+) {
+    val hasFailed = downloads.any { it.status == DownloadEntity.STATUS_FAILED }
+    val hasActive = downloads.any {
+        it.status == DownloadEntity.STATUS_QUEUED || it.status == DownloadEntity.STATUS_RUNNING
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(ExpressiveCorners.ExtraLarge),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = {
+            Column {
+                Text(
+                    text = "Очередь загрузок",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Black,
+                )
+                Text(
+                    text = "Можно отменить, повторить или удалить файл",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        text = {
+            if (downloads.isEmpty()) {
+                Text(
+                    text = "Пока ничего не скачивается. Нажмите ↓ у трека — и он появится здесь.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 420.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(downloads, key = { it.trackId }) { row ->
+                        DownloadQueueRow(
+                            row = row,
+                            onRetry = { onRetry(row.trackId) },
+                            onCancel = { onCancel(row.trackId) },
+                            onRemove = { onRemove(row.trackId) },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (hasFailed) {
+                    TextButton(onClick = onRetryAll) { Text("Повторить все") }
+                }
+                if (hasActive) {
+                    TextButton(onClick = onCancelAll) { Text("Отменить все") }
+                }
+                TextButton(onClick = onDismiss) { Text("Закрыть") }
+            }
+        },
+    )
+}
+
+@Composable
+private fun DownloadQueueRow(
+    row: DownloadEntity,
+    onRetry: () -> Unit,
+    onCancel: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    val active = row.status == DownloadEntity.STATUS_QUEUED ||
+        row.status == DownloadEntity.STATUS_RUNNING
+    val statusText = when (row.status) {
+        DownloadEntity.STATUS_QUEUED -> "В очереди"
+        DownloadEntity.STATUS_RUNNING -> if (row.progress > 0) "Скачиваем… ${row.progress}%" else "Скачиваем…"
+        DownloadEntity.STATUS_DONE -> "Готово"
+        DownloadEntity.STATUS_FAILED -> row.error ?: "Ошибка загрузки"
+        else -> row.status
+    }
+    val statusColor = when (row.status) {
+        DownloadEntity.STATUS_FAILED -> MaterialTheme.colorScheme.error
+        DownloadEntity.STATUS_DONE -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(ExpressiveCorners.Large))
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = row.title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = row.artist,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.labelSmall,
+                color = statusColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (row.status == DownloadEntity.STATUS_RUNNING && row.progress > 0) {
+                Spacer(modifier = Modifier.height(6.dp))
+                WavyProgressIndicator(
+                    progress = row.progress / 100f,
+                    isAnimating = true,
+                    activeColor = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainer,
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        when {
+            active -> IconButton(onClick = onCancel) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Отменить",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            row.status == DownloadEntity.STATUS_FAILED -> IconButton(onClick = onRetry) {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = "Повторить",
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+            else -> IconButton(onClick = onRemove) {
+                Icon(
+                    imageVector = Icons.Default.Delete,
+                    contentDescription = "Удалить",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 

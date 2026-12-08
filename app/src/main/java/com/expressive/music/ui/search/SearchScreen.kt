@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -50,7 +51,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.expressive.music.data.model.Album
 import com.expressive.music.data.model.Track
+import com.expressive.music.ui.components.Artwork
 import com.expressive.music.ui.components.Chip
 import com.expressive.music.ui.components.ConnectedButtonGroup
 import com.expressive.music.ui.components.ConnectedGroupItem
@@ -66,6 +69,7 @@ import com.expressive.music.util.looksLikeUrl
 @Composable
 fun SearchScreen(
     onPlayAll: (List<Track>, Int) -> Unit,
+    onAlbumClick: (Album) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: SearchViewModel = viewModel(),
 ) {
@@ -221,7 +225,7 @@ fun SearchScreen(
                 }
             }
 
-            state.groups.isEmpty() -> {
+            state.groups.isEmpty() && state.albums.isEmpty() -> {
                 if (looksLikeUrl(state.query)) {
                     EmptyState(
                         icon = Icons.Default.Link,
@@ -271,6 +275,23 @@ fun SearchScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 24.dp),
                 ) {
+                    if (state.albums.isNotEmpty()) {
+                        item(key = "albums") {
+                            SectionHeader(title = "Альбомы")
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                items(state.albums, key = { it.key }) { album ->
+                                    SearchAlbumCard(
+                                        album = album,
+                                        onClick = { onAlbumClick(album) },
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
+                    }
                     state.groups.forEachIndexed { groupIndex, group ->
                         item(key = "header:$groupIndex") {
                             SectionHeader(
@@ -338,6 +359,37 @@ fun SearchScreen(
                 pickedTrack = null
             },
             onDismiss = { pickedTrack = null },
+        )
+    }
+}
+
+
+@Composable
+private fun SearchAlbumCard(album: Album, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .width(148.dp)
+            .clip(RoundedCornerShape(ExpressiveCorners.Large))
+            .clickable(onClick = onClick)
+            .padding(4.dp),
+    ) {
+        Artwork(
+            url = album.artworkUri,
+            size = 140.dp,
+            cornerRadius = ExpressiveCorners.Large,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = album.title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+        Text(
+            text = album.artist.ifBlank { album.sourceName },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
         )
     }
 }

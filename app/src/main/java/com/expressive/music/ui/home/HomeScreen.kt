@@ -223,7 +223,7 @@ fun HomeScreen(
                 },
                 onFavoritesShuffle = {
                     if (state.favorites.isNotEmpty()) viewModel.play(state.favorites, 0, shuffle = true)
-                    else onRoute("library:0")
+                    else onRoute("library:0?favorites=true")
                 },
                 onDiscovery = { viewModel.startMyWave(WaveMood.DISCOVERY) },
                 onTopChart = { viewModel.startTopChart() },
@@ -290,7 +290,7 @@ fun HomeScreen(
                 SectionHeader(
                     title = "Любимые треки",
                     actionLabel = "Все",
-                    onAction = { onRoute("library:0") },
+                    onAction = { onRoute("library:0?favorites=true") },
                 )
             }
             item {
@@ -681,7 +681,7 @@ private fun ForYouRow(
 @Composable
 private fun QuickTiles(modifier: Modifier = Modifier, onRoute: (String) -> Unit) {
     val tiles = listOf(
-        Triple("Любимые", Icons.Default.Favorite, "library:0"),
+        Triple("Любимые", Icons.Default.Favorite, "library:0?favorites=true"),
         Triple("Загрузки", Icons.Default.Download, "library:4"),
         Triple("Поиск", Icons.Default.Search, "search"),
         Triple("Плейлисты", Icons.Default.QueueMusic, "library:3"),

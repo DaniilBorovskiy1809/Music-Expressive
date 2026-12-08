@@ -14,6 +14,7 @@ import com.expressive.music.data.db.DownloadEntity
 import com.expressive.music.data.db.SavedTrackEntity
 import com.expressive.music.data.net.Http
 import com.expressive.music.data.source.NewPipeBridge
+import com.expressive.music.data.source.StreamQuality
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -45,11 +46,15 @@ class DownloadWorker(
         val title = inputData.getString(KEY_TITLE) ?: "Трек"
         val artist = inputData.getString(KEY_ARTIST) ?: ""
         val album = inputData.getString(KEY_ALBUM)
+        val albumKey = inputData.getString(KEY_ALBUM_KEY)
         val artwork = inputData.getString(KEY_ARTWORK)
         val lyricsKey = inputData.getString(KEY_LYRICS_KEY)
         val durationMs = inputData.getLong(KEY_DURATION_MS, -1L).takeIf { it > 0L }
+        val trackNumber = inputData.getInt(KEY_TRACK_NUMBER, -1).takeIf { it > 0 }
+        val year = inputData.getString(KEY_YEAR)
         val sourceId = inputData.getString(KEY_SOURCE_ID) ?: "downloads"
         val sourceName = inputData.getString(KEY_SOURCE_NAME) ?: "Загрузки"
+        val downloadQuality = StreamQuality.fromId(inputData.getString(KEY_QUALITY))
 
         downloads.updateStatus(trackId, DownloadEntity.STATUS_RUNNING, 0, null, System.currentTimeMillis())
 
@@ -59,13 +64,13 @@ class DownloadWorker(
                 return@withContext Result.success()
             }
 
-            var resolvedUrl = resolveUrl(url, forceRefresh = false)
+            var resolvedUrl = resolveUrl(url, forceRefresh = false, quality = downloadQuality)
             var response = executeDownload(resolvedUrl)
 
             // Если кэшированная ссылка YouTube/SoundCloud/Tidal протухла (403/410) — переполучаем свежую
             if (!response.isSuccessful && response.code in listOf(403, 410) && NewPipeBridge.isLazyUri(url)) {
                 response.close()
-                resolvedUrl = resolveUrl(url, forceRefresh = true)
+                resolvedUrl = resolveUrl(url, forceRefresh = true, quality = downloadQuality)
                 response = executeDownload(resolvedUrl)
             }
 
@@ -131,14 +136,14 @@ class DownloadWorker(
                         title = title,
                         artist = artist,
                         album = album,
-                        albumKey = null,
+                        albumKey = albumKey,
                         artworkUri = artwork,
                         playbackUri = target.toString(),
                         sourceId = sourceId,
                         sourceName = sourceName,
                         durationMs = durationMs,
-                        trackNumber = null,
-                        year = null,
+                        trackNumber = trackNumber,
+                        year = year,
                         isLocal = true,
                         isLive = false,
                         addedAt = now,
@@ -146,7 +151,10 @@ class DownloadWorker(
                 )
 
                 artwork?.let { artUrl ->
-                    lyricsKey?.let { key ->
+                    // Обложка альбома общая: один файл на albumKey, а не копия на каждый трек.
+                    val coverKey = albumKey?.takeIf { it.isNotBlank() }
+                        ?: lyricsKey?.takeIf { it.isNotBlank() }
+                    coverKey?.let { key ->
                         runCatching { container.covers.save(key, artUrl) }
                     }
                 }
@@ -164,20 +172,28 @@ class DownloadWorker(
         }
     }
 
-    private suspend fun resolveUrl(url: String, forceRefresh: Boolean): String {
+    private suspend fun resolveUrl(
+        url: String,
+        forceRefresh: Boolean,
+        quality: StreamQuality,
+    ): String {
         if (!NewPipeBridge.isLazyUri(url)) return url
-        return NewPipeBridge.resolvePlayableUrl(url, forceRefresh = forceRefresh)
+        return NewPipeBridge.resolvePlayableUrl(url, forceRefresh = forceRefresh, quality = quality)
             ?: throw IOException("Не удалось получить ссылку на аудиопоток")
     }
 
     private fun executeDownload(resolvedUrl: String): Response {
-        val request = Request.Builder()
+        val builder = Request.Builder()
             .url(resolvedUrl)
             .header("User-Agent", Http.BROWSER_USER_AGENT)
             .header("Accept", "*/*")
             .header("Accept-Encoding", "identity")
-            .build()
-        return Http.downloadClient.newCall(request).execute()
+        // YouTube проверяет origin/referer даже для части googlevideo-потоков.
+        if (resolvedUrl.contains("googlevideo.com") || resolvedUrl.contains("youtube.com")) {
+            builder.header("Referer", "https://www.youtube.com/")
+            builder.header("Origin", "https://www.youtube.com")
+        }
+        return Http.downloadClient.newCall(builder.build()).execute()
     }
 
     // ----------------------------------------------------------- File / MediaStore
@@ -290,12 +306,16 @@ class DownloadWorker(
         const val KEY_TITLE = "title"
         const val KEY_ARTIST = "artist"
         const val KEY_ALBUM = "album"
+        const val KEY_ALBUM_KEY = "album_key"
         const val KEY_ARTWORK = "artwork"
         const val KEY_LYRICS_KEY = "lyrics_key"
         const val KEY_IS_LOCAL = "is_local"
         const val KEY_DURATION_MS = "duration_ms"
+        const val KEY_TRACK_NUMBER = "track_number"
+        const val KEY_YEAR = "year"
         const val KEY_SOURCE_ID = "source_id"
         const val KEY_SOURCE_NAME = "source_name"
+        const val KEY_QUALITY = "quality"
         const val KEY_PROGRESS = "progress"
         const val KEY_TOTAL = "total"
 

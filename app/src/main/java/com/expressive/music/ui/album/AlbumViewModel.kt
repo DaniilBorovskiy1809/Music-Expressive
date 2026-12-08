@@ -32,8 +32,14 @@ class AlbumViewModel(application: Application) : AndroidViewModel(application) {
             _state.value = AlbumUiState(loading = true)
             val result = runCatching {
                 withContext(Dispatchers.IO) {
-                    val tracks = container.library.tracksOfAlbum(albumKey)
-                    val known = container.library.albums().firstOrNull { it.key == albumKey }
+                    // 1) Локальная медиатека (в т.ч. скачанные файлы).
+                    var tracks = container.library.tracksOfAlbum(albumKey)
+                    if (tracks.isEmpty()) {
+                        // 2) Онлайн-источник: треки по ключу `sourceId|opaque`.
+                        tracks = container.registry.albumTracks(albumKey)
+                    }
+                    val known = container.registry.knownAlbum(albumKey)
+                        ?: container.library.albums().firstOrNull { it.key == albumKey }
                     val album = known ?: tracks.firstOrNull()?.let { first ->
                         Album(
                             key = albumKey,
@@ -42,6 +48,8 @@ class AlbumViewModel(application: Application) : AndroidViewModel(application) {
                             artworkUri = first.artworkUri,
                             trackCount = tracks.size,
                             year = first.year?.toIntOrNull(),
+                            sourceId = first.sourceId,
+                            sourceName = first.sourceName,
                         )
                     }
                     album to tracks

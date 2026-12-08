@@ -1,5 +1,6 @@
 package com.expressive.music.data.source
 
+import com.expressive.music.data.model.Album
 import com.expressive.music.data.model.Track
 import com.expressive.music.data.net.Http
 import com.expressive.music.util.int
@@ -77,12 +78,64 @@ class ArchiveSource : MusicSource {
         }
     }
 
+    override suspend fun searchAlbums(query: String, limit: Int): List<Album> {
+        val q = query.trim()
+        if (q.isEmpty()) return emptyList()
+        val url = "https://archive.org/advancedsearch.php".toHttpUrlOrNull()!!.newBuilder()
+            .addQueryParameter("q", "mediatype:(audio) AND ($q)")
+            .addQueryParameter("fl[]", "identifier")
+            .addQueryParameter("fl[]", "title")
+            .addQueryParameter("fl[]", "creator")
+            .addQueryParameter("fl[]", "year")
+            .addQueryParameter("sort[]", "downloads desc")
+            .addQueryParameter("rows", limit.coerceIn(1, 30).toString())
+            .addQueryParameter("page", "1")
+            .addQueryParameter("output", "json")
+            .build()
+            .toString()
+
+        val docs = runCatching {
+            Http.json.decodeFromString<SearchResponse>(Http.bodyString(url)).response?.docs
+        }.getOrNull().orEmpty()
+
+        return docs.mapNotNull { doc ->
+            val identifier = doc.str("identifier") ?: return@mapNotNull null
+            val title = doc.strList("title").firstOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: identifier
+            Album(
+                key = "archive|$identifier",
+                title = title,
+                artist = doc.strList("creator").joinToString(", ")
+                    .ifBlank { "Internet Archive" },
+                artworkUri = "https://archive.org/services/img/$identifier",
+                year = doc.str("year")?.toIntOrNull(),
+                sourceId = id,
+                sourceName = this.title,
+            )
+        }
+    }
+
+    override suspend fun albumTracks(albumKey: String): List<Track> {
+        val identifier = albumKey.substringAfter('|', albumKey).trim()
+        if (identifier.isBlank()) return emptyList()
+        return tracksForItem(
+            identifier = identifier,
+            fallbackTitle = null,
+            fallbackArtist = null,
+            fallbackYear = null,
+            maxTracks = 200,
+            forceAlbum = true,
+        )
+    }
+
     private suspend fun tracksForItem(
         identifier: String,
         fallbackTitle: String?,
         fallbackArtist: String?,
         fallbackYear: String?,
         maxTracks: Int,
+        forceAlbum: Boolean = false,
     ): List<Track> {
         val metadataUrl = "https://archive.org/metadata/$identifier"
         val meta = runCatching {
@@ -94,7 +147,7 @@ class ArchiveSource : MusicSource {
         val artist = info.strList("creator").joinToString(", ").ifBlank { fallbackArtist ?: "Internet Archive" }
         val year = info.strList("year").firstOrNull() ?: fallbackYear
         val artwork = "https://archive.org/services/img/$identifier"
-        val isSingle = meta.files.size <= 1
+        val isSingle = meta.files.size <= 1 && !forceAlbum
 
         return meta.files.asSequence()
             .filter { file ->
@@ -119,12 +172,12 @@ class ArchiveSource : MusicSource {
                     title = trackTitle,
                     artist = artist,
                     album = if (isSingle) null else title,
-                    albumKey = if (isSingle) null else "archive|$title|$artist",
+                    albumKey = if (isSingle) null else "archive|$identifier",
                     durationMs = durationMs,
                     artworkUri = artwork,
                     playbackUri = streamUrl,
                     sourceId = id,
-                    sourceName = title,
+                    sourceName = this.title,
                     trackNumber = file.str("track")?.takeWhile { it.isDigit() }?.toIntOrNull(),
                     year = year,
                 )

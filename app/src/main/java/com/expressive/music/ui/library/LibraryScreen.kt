@@ -84,6 +84,7 @@ fun LibraryScreen(
     onPlaylistClick: (Long) -> Unit,
     onNeedPermission: () -> Unit,
     initialTab: LibraryTab = LibraryTab.TRACKS,
+    initialFavorites: Boolean = false,
     modifier: Modifier = Modifier,
     viewModel: LibraryViewModel = viewModel(),
 ) {
@@ -192,6 +193,7 @@ fun LibraryScreen(
                     LibraryTab.TRACKS -> TracksTab(
                         tracks = state.tracks,
                         favoriteIds = favoriteIds,
+                        initialFavorites = initialFavorites,
                         onPlay = { index -> viewModel.play(state.tracks, index) },
                         onPlayNext = { track -> viewModel.playNext(track) },
                         onQueue = { track -> viewModel.addToQueue(track) },
@@ -353,6 +355,7 @@ fun LibraryScreen(
 private fun TracksTab(
     tracks: List<Track>,
     favoriteIds: Set<String>,
+    initialFavorites: Boolean,
     onPlay: (Int) -> Unit,
     onPlayNext: (Track) -> Unit,
     onQueue: (Track) -> Unit,
@@ -360,7 +363,7 @@ private fun TracksTab(
     onFavorite: (Track) -> Unit,
     onPickPlaylist: (Track) -> Unit,
 ) {
-    var onlyFavorites by remember { mutableStateOf(false) }
+    var onlyFavorites by remember(initialFavorites) { mutableStateOf(initialFavorites) }
     val shown = if (onlyFavorites) tracks.filter { it.id in favoriteIds } else tracks
 
     Column(modifier = Modifier.fillMaxSize()) {

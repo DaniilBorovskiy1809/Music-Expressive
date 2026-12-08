@@ -1,5 +1,6 @@
 package com.expressive.music.data.source
 
+import com.expressive.music.data.model.Album
 import com.expressive.music.data.model.Track
 
 /**
@@ -12,6 +13,15 @@ class SoundCloudSource : MusicSource {
 
     override suspend fun search(query: String, limit: Int): List<Track> =
         NewPipeBridge.searchSoundCloud(query, limit)
+
+    override suspend fun searchAlbums(query: String, limit: Int): List<Album> =
+        NewPipeBridge.searchAlbums(id, query, limit)
+
+    override suspend fun albumTracks(albumKey: String): List<Track> {
+        val url = albumKey.substringAfter('|', "").trim()
+        if (url.isBlank()) return emptyList()
+        return NewPipeBridge.playlistTracks(id, url)
+    }
 
     override suspend fun resolveUrl(url: String): List<Track> {
         if (!url.contains("soundcloud.com/", ignoreCase = true)) return emptyList()

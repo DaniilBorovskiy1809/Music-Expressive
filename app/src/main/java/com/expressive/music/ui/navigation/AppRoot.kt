@@ -1,12 +1,16 @@
 package com.expressive.music.ui.navigation
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
@@ -21,11 +25,18 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -33,9 +44,13 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.expressive.music.data.model.Track
+import com.expressive.music.data.source.StreamQuality
+import com.expressive.music.ui.LocalAlbumNavigation
 import com.expressive.music.ui.LocalApp
 import com.expressive.music.ui.album.AlbumScreen
 import com.expressive.music.ui.artist.ArtistScreen
+import com.expressive.music.ui.components.DownloadQualityDialog
 import com.expressive.music.ui.components.MiniPlayer
 import com.expressive.music.ui.home.HomeScreen
 import com.expressive.music.ui.library.LibraryScreen
@@ -47,18 +62,21 @@ import com.expressive.music.ui.settings.SettingsScreen
 import com.expressive.music.ui.theme.ExpressiveMotion
 import com.expressive.music.util.decodeArg
 import com.expressive.music.util.encodeArg
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
 
 object Routes {
     const val HOME = "home"
     const val SEARCH = "search"
-    const val LIBRARY = "library/{tabIndex}"
+    const val LIBRARY = "library/{tabIndex}?favorites={favorites}"
     const val SETTINGS = "settings"
     const val ALBUM = "album/{albumKey}"
     const val ARTIST = "artist/{artistName}"
     const val PLAYLIST = "playlist/{playlistId}"
     const val PLAYER = "player"
 
-    fun library(tabIndex: Int = 0) = "library/$tabIndex"
+    fun library(tabIndex: Int = 0, favorites: Boolean = false) =
+        "library/$tabIndex?favorites=$favorites"
     fun album(albumKey: String) = "album/${encodeArg(albumKey)}"
     fun artist(artistName: String) = "artist/${encodeArg(artistName)}"
     fun playlist(id: Long) = "playlist/$id"
@@ -89,50 +107,77 @@ fun AppRoot(
         }
     }
 
-    val showChrome = currentRoute != Routes.PLAYER
+    var playerOpen by rememberSaveable { mutableStateOf(false) }
 
-    Scaffold(
-        modifier = modifier,
-        containerColor = MaterialTheme.colorScheme.background,
-        bottomBar = {
-            if (showChrome) {
+    val downloads = container?.downloads
+    val qualityPrompt by (downloads?.qualityPrompt ?: emptyFlow<Track?>())
+        .collectAsStateWithLifecycle(initialValue = null)
+    val defaultDownloadQuality by (container?.preferences?.downloadQuality ?: emptyFlow<StreamQuality>())
+        .collectAsStateWithLifecycle(initialValue = StreamQuality.HIGH)
+    val scope = rememberCoroutineScope()
+
+    BackHandler(enabled = playerOpen) { playerOpen = false }
+
+    // Возврат из медиатеки (в т.ч. открытой плиткой «Любимые» на главной)
+    // всегда ведёт на главный экран, даже если в стеке остались вложенные переходы.
+    BackHandler(enabled = !playerOpen && currentRoute?.startsWith("library") == true) {
+        val popped = navController.popBackStack(Routes.HOME, inclusive = false)
+        if (!popped) {
+            navController.navigate(Routes.HOME) {
+                popUpTo(navController.graph.id) { inclusive = true }
+                launchSingleTop = true
+            }
+        }
+    }
+
+    CompositionLocalProvider(
+        LocalAlbumNavigation provides { key -> navController.navigate(Routes.album(key)) },
+    ) {
+    Box(modifier = modifier.fillMaxSize()) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = MaterialTheme.colorScheme.background,
+            bottomBar = {
                 Column(
                     modifier = Modifier.background(MaterialTheme.colorScheme.background),
                 ) {
-                    MiniPlayer(onOpen = { navController.navigate(Routes.PLAYER) })
+                    MiniPlayer(onOpen = { playerOpen = true })
                     BottomBar(navController = navController, currentRoute = currentRoute)
                 }
-            }
-        },
-    ) { padding ->
-        NavHost(
-            navController = navController,
-            startDestination = Routes.HOME,
-            modifier = Modifier.padding(padding),
-            enterTransition = {
-                fadeIn(
-                    animationSpec = tween(
-                        durationMillis = ExpressiveMotion.DurationMedium1,
-                        easing = ExpressiveMotion.EmphasizedDecelerate,
-                    ),
-                )
             },
-            exitTransition = {
-                fadeOut(
-                    animationSpec = tween(
-                        durationMillis = ExpressiveMotion.DurationShort4,
-                        easing = ExpressiveMotion.EmphasizedAccelerate,
-                    ),
-                )
-            },
-        ) {
+        ) { padding ->
+            NavHost(
+                navController = navController,
+                startDestination = Routes.HOME,
+                modifier = Modifier.padding(padding),
+                enterTransition = {
+                    fadeIn(
+                        animationSpec = tween(
+                            durationMillis = ExpressiveMotion.DurationMedium1,
+                            easing = ExpressiveMotion.EmphasizedDecelerate,
+                        ),
+                    )
+                },
+                exitTransition = {
+                    fadeOut(
+                        animationSpec = tween(
+                            durationMillis = ExpressiveMotion.DurationShort4,
+                            easing = ExpressiveMotion.EmphasizedAccelerate,
+                        ),
+                    )
+                },
+            ) {
             composable(Routes.HOME) {
                 HomeScreen(
                     onAlbumClick = { album -> navController.navigate(Routes.album(album.key)) },
                     onRoute = { route ->
                         when {
-                            route.startsWith("library:") ->
-                                navController.navigate(Routes.library(route.substringAfter(':').toIntOrNull() ?: 0))
+                            route.startsWith("library:") -> {
+                                val rest = route.substringAfter(':')
+                                val tab = rest.substringBefore('?').toIntOrNull() ?: 0
+                                val favorites = rest.contains("favorites=true")
+                                navController.navigate(Routes.library(tab, favorites))
+                            }
 
                             route == "library" -> navController.navigate(Routes.library(0))
                             else -> navController.navigate(route)
@@ -144,6 +189,7 @@ fun AppRoot(
             composable(Routes.SEARCH) {
                 SearchScreen(
                     onPlayAll = { tracks, index -> container?.player?.playAll(tracks, index) },
+                    onAlbumClick = { album -> navController.navigate(Routes.album(album.key)) },
                 )
             }
 
@@ -155,15 +201,23 @@ fun AppRoot(
 
             composable(
                 route = Routes.LIBRARY,
-                arguments = listOf(navArgument("tabIndex") { type = NavType.IntType }),
+                arguments = listOf(
+                    navArgument("tabIndex") { type = NavType.IntType },
+                    navArgument("favorites") {
+                        type = NavType.BoolType
+                        defaultValue = false
+                    },
+                ),
             ) { entry ->
                 val tabIndex = entry.arguments?.getInt("tabIndex") ?: 0
+                val favorites = entry.arguments?.getBoolean("favorites") ?: false
                 LibraryScreen(
                     onAlbumClick = { album -> navController.navigate(Routes.album(album.key)) },
                     onArtistClick = { artist -> navController.navigate(Routes.artist(artist.name)) },
                     onPlaylistClick = { id -> navController.navigate(Routes.playlist(id)) },
                     onNeedPermission = onRequestPermissions,
                     initialTab = LibraryTab.entries.getOrElse(tabIndex) { LibraryTab.TRACKS },
+                    initialFavorites = favorites,
                 )
             }
 
@@ -198,36 +252,62 @@ fun AppRoot(
                     onBack = { navController.popBackStack() },
                 )
             }
-
-            composable(
-                route = Routes.PLAYER,
-                enterTransition = {
-                    slideInVertically(
-                        animationSpec = tween(
-                            durationMillis = ExpressiveMotion.DurationMedium3,
-                            easing = ExpressiveMotion.EmphasizedDecelerate,
-                        ),
-                        initialOffsetY = { it },
-                    )
-                },
-                exitTransition = {
-                    slideOutVertically(
-                        animationSpec = tween(
-                            durationMillis = ExpressiveMotion.DurationMedium2,
-                            easing = ExpressiveMotion.EmphasizedAccelerate,
-                        ),
-                        targetOffsetY = { it },
-                    )
-                },
-            ) {
-                PlayerScreen(
-                    onBack = { navController.popBackStack() },
-                    onArtistClick = { artist ->
-                        navController.navigate(Routes.artist(artist))
-                    },
-                )
-            }
         }
+        }
+
+        // Полноэкранный плеер — оверлей поверх Scaffold, а не отдельный route.
+        // Так нижняя панель не «пересобирает» раскладку во время анимации
+        // сворачивания, и плеер уезжает вниз плавно, без рывка.
+        AnimatedVisibility(
+            visible = playerOpen,
+            enter = slideInVertically(
+                animationSpec = tween(
+                    durationMillis = ExpressiveMotion.DurationMedium3,
+                    easing = ExpressiveMotion.EmphasizedDecelerate,
+                ),
+                initialOffsetY = { it },
+            ) + fadeIn(
+                animationSpec = tween(
+                    durationMillis = ExpressiveMotion.DurationShort4,
+                ),
+            ),
+            exit = slideOutVertically(
+                animationSpec = tween(
+                    durationMillis = ExpressiveMotion.DurationMedium2,
+                    easing = ExpressiveMotion.EmphasizedAccelerate,
+                ),
+                targetOffsetY = { it },
+            ) + fadeOut(
+                animationSpec = tween(
+                    durationMillis = ExpressiveMotion.DurationShort4,
+                ),
+            ),
+        ) {
+            PlayerScreen(
+                onBack = { playerOpen = false },
+                onArtistClick = { artist ->
+                    playerOpen = false
+                    navController.navigate(Routes.artist(artist))
+                },
+                onAlbumClick = { key ->
+                    playerOpen = false
+                    navController.navigate(Routes.album(key))
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        qualityPrompt?.let { track ->
+            DownloadQualityDialog(
+                track = track,
+                initialQuality = defaultDownloadQuality,
+                onDismiss = { downloads?.dismissQualityPrompt() },
+                onConfirm = { quality, remember ->
+                    scope.launch { downloads?.confirmQuality(track, quality, remember) }
+                },
+            )
+        }
+    }
     }
 }
 
@@ -252,11 +332,25 @@ private fun BottomBar(navController: NavHostController, currentRoute: String?) {
             NavigationBarItem(
                 selected = selected,
                 onClick = {
-                    val destination = if (item.route.startsWith("library")) Routes.library(0) else item.route
-                    navController.navigate(destination) {
-                        popUpTo(Routes.HOME) { saveState = true }
-                        launchSingleTop = true
-                        restoreState = true
+                    if (item.route == Routes.HOME) {
+                        // Явный возврат на главную: работает и после перехода
+                        // из плитки «Любимые», когда верхний экран — медиатека.
+                        val popped = navController.popBackStack(Routes.HOME, inclusive = false)
+                        if (!popped) {
+                            navController.navigate(Routes.HOME) {
+                                popUpTo(navController.graph.id) { inclusive = true }
+                                launchSingleTop = true
+                            }
+                        }
+                    } else {
+                        val destination =
+                            if (item.route.startsWith("library")) Routes.library(0) else item.route
+                        val startId = navController.graph.findStartDestination().id
+                        navController.navigate(destination) {
+                            popUpTo(startId) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
                     }
                 },
                 icon = { Icon(item.icon, contentDescription = item.label) },

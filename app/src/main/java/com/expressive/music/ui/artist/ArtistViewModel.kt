@@ -133,7 +133,7 @@ class ArtistViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun download(track: Track) {
-        viewModelScope.launch { container.downloads.enqueue(track) }
+        viewModelScope.launch { container.downloads.request(track) }
     }
 
     fun createPlaylistAndAdd(name: String, track: Track) {

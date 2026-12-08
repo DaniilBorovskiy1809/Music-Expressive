@@ -73,11 +73,18 @@ import androidx.compose.material.icons.filled.ThumbDownOffAlt
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -107,9 +114,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import coil.compose.AsyncImage
 import com.expressive.music.data.model.Track
+import com.expressive.music.data.net.Http
+import com.expressive.music.ui.components.Chip
 import com.expressive.music.ui.components.EmptyState
 import com.expressive.music.ui.components.ExpressivePlayButton
 import com.expressive.music.ui.components.PlaylistPickerDialog
@@ -130,10 +141,12 @@ private enum class PlayerTab(val label: String, val icon: ImageVector) {
     QUEUE("Очередь", Icons.Default.QueueMusic),
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerScreen(
     onBack: () -> Unit,
     onArtistClick: (String) -> Unit = {},
+    onAlbumClick: (String) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: PlayerViewModel = viewModel(),
 ) {
@@ -150,6 +163,7 @@ fun PlayerScreen(
     var tab by remember { mutableStateOf(PlayerTab.ARTWORK) }
     var fullScreenLyrics by remember { mutableStateOf(false) }
     var showPlaylistPicker by remember { mutableStateOf(false) }
+    var showSleepTimer by remember { mutableStateOf(false) }
     var seekFraction by remember { mutableStateOf<Float?>(null) }
 
     LaunchedEffect(state.current?.id) {
@@ -513,6 +527,18 @@ fun PlayerScreen(
                                         onArtistClick(track.artist)
                                     },
                             )
+                            if (!track.album.isNullOrBlank() && !track.albumKey.isNullOrBlank()) {
+                                Text(
+                                    text = track.displayAlbum,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White.copy(alpha = 0.60f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(ExpressiveCorners.Small))
+                                        .clickable { onAlbumClick(track.albumKey.orEmpty()) },
+                                )
+                            }
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         // Yandex Music signature: Dislike button
@@ -667,7 +693,7 @@ fun PlayerScreen(
                             icon = Icons.Default.Bedtime,
                             label = state.sleepTimerRemainingMs?.let { formatDuration(it) } ?: "Сон",
                             active = state.sleepTimerRemainingMs != null,
-                            onClick = { viewModel.controller.cycleSleepTimer() },
+                            onClick = { showSleepTimer = true },
                             modifier = Modifier.weight(1f),
                         )
                         UtilityPill(
@@ -758,6 +784,21 @@ fun PlayerScreen(
                 showPlaylistPicker = false
             },
             onDismiss = { showPlaylistPicker = false },
+        )
+    }
+
+    if (showSleepTimer) {
+        SleepTimerSheet(
+            remainingMs = state.sleepTimerRemainingMs,
+            onDismiss = { showSleepTimer = false },
+            onSet = { minutes ->
+                viewModel.controller.setSleepTimer(minutes)
+                showSleepTimer = false
+            },
+            onCancelTimer = {
+                viewModel.controller.setSleepTimer(null)
+                showSleepTimer = false
+            },
         )
     }
 }
@@ -1114,12 +1155,23 @@ private fun YouTubeClipPanel(
             !clipState.streamUrl.isNullOrBlank() -> {
                 val streamUrl = clipState.streamUrl
                 val videoPlayer = remember(streamUrl) {
-                    ExoPlayer.Builder(context).build().apply {
-                        setMediaItem(MediaItem.fromUri(streamUrl))
-                        repeatMode = Player.REPEAT_MODE_ONE
-                        playWhenReady = true
-                        prepare()
-                    }
+                    val httpFactory = DefaultHttpDataSource.Factory()
+                        .setUserAgent(Http.BROWSER_USER_AGENT)
+                        .setDefaultRequestProperties(
+                            mapOf(
+                                "Referer" to "https://www.youtube.com/",
+                                "Origin" to "https://www.youtube.com",
+                            ),
+                        )
+                    ExoPlayer.Builder(context)
+                        .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+                        .build()
+                        .apply {
+                            setMediaItem(MediaItem.fromUri(streamUrl))
+                            repeatMode = Player.REPEAT_MODE_ONE
+                            playWhenReady = true
+                            prepare()
+                        }
                 }
                 var isPlaying by remember(streamUrl) { mutableStateOf(true) }
                 var muted by remember(streamUrl) { mutableStateOf(false) }
@@ -1351,6 +1403,148 @@ private fun QueuePanel(
                         }
                     },
                 )
+            }
+        }
+    }
+}
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SleepTimerSheet(
+    remainingMs: Long?,
+    onDismiss: () -> Unit,
+    onSet: (Int) -> Unit,
+    onCancelTimer: () -> Unit,
+) {
+    val presets = listOf(15, 30, 45, 60, 90, 120)
+    var customMinutes by remember { mutableFloatStateOf(25f) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(
+            topStart = ExpressiveCorners.ExtraLarge,
+            topEnd = ExpressiveCorners.ExtraLarge,
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 20.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Bedtime,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+                Spacer(modifier = Modifier.width(14.dp))
+                Column {
+                    Text(
+                        text = "Таймер сна",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Black,
+                    )
+                    Text(
+                        text = remainingMs?.let { "Осталось ${formatDuration(it)}" }
+                            ?: "Музыка плавно остановится сама",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+            Text(
+                text = "Быстрый выбор",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            presets.chunked(3).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { minutes ->
+                        Chip(
+                            label = "$minutes мин",
+                            selected = false,
+                            onClick = { onSet(minutes) },
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Своё время",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "${customMinutes.toInt()} мин",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Black,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            Slider(
+                value = customMinutes,
+                onValueChange = { customMinutes = it },
+                valueRange = 5f..180f,
+                steps = 34,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (remainingMs != null) {
+                    FilledTonalButton(
+                        onClick = onCancelTimer,
+                        modifier = Modifier.weight(1f),
+                        shape = CircleShape,
+                    ) {
+                        Text("Выключить")
+                    }
+                }
+                Button(
+                    onClick = { onSet(customMinutes.toInt()) },
+                    modifier = Modifier.weight(1f),
+                    shape = CircleShape,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Bedtime,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Запустить")
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            ) {
+                Text("Закрыть")
             }
         }
     }

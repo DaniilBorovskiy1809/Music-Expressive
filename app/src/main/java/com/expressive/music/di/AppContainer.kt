@@ -10,7 +10,6 @@ import com.expressive.music.data.repo.PreferencesRepository
 import com.expressive.music.data.repo.SearchHistoryRepository
 import com.expressive.music.data.source.ArchiveSource
 import com.expressive.music.data.source.AudiusSource
-import com.expressive.music.data.source.CrossPlatformSource
 import com.expressive.music.data.source.FeedSource
 import com.expressive.music.data.source.ITunesSource
 import com.expressive.music.data.source.LocalSource
@@ -19,6 +18,7 @@ import com.expressive.music.data.source.MusicSource
 import com.expressive.music.data.source.SoundCloudSource
 import com.expressive.music.data.source.SourceRegistry
 import com.expressive.music.data.source.WebPageSource
+import com.expressive.music.data.source.YandexMusicSource
 import com.expressive.music.data.source.YouTubeMusicSource
 import com.expressive.music.playback.PlayerController
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,7 +38,7 @@ class AppContainer(context: Context) {
 
     val ytMusicSource: YouTubeMusicSource = YouTubeMusicSource()
 
-    val crossPlatformSource: CrossPlatformSource = CrossPlatformSource(ytMusicSource)
+    val yandexMusicSource: YandexMusicSource = YandexMusicSource()
 
     val itunesSource: ITunesSource = ITunesSource()
 
@@ -46,10 +46,10 @@ class AppContainer(context: Context) {
 
     val sources: List<MusicSource> = listOf(
         MonochromeTidalSource(),
+        yandexMusicSource,
         ytMusicSource,
         SoundCloudSource(),
         AudiusSource(),
-        crossPlatformSource,
         localSource,
         WebPageSource(),
         archiveSource,
@@ -64,7 +64,7 @@ class AppContainer(context: Context) {
 
     val lyrics: LyricsRepository = LyricsRepository(appContext, database.lyrics())
 
-    val downloads: DownloadRepository = DownloadRepository(appContext, database)
+    val downloads: DownloadRepository = DownloadRepository(appContext, database, preferences)
 
     val history: SearchHistoryRepository = SearchHistoryRepository(database.history())
 

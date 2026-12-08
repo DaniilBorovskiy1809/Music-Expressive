@@ -11,21 +11,36 @@ import androidx.work.workDataOf
 import com.expressive.music.data.db.DownloadEntity
 import com.expressive.music.data.db.MusicDatabase
 import com.expressive.music.data.model.Track
+import com.expressive.music.data.repo.Mappers.toDomain
 import com.expressive.music.data.repo.Mappers.toEntity
+import com.expressive.music.data.source.StreamQuality
 import com.expressive.music.download.DownloadWorker
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import java.io.File
 
 /**
  * Очередь загрузок: офлайн-копии треков попадают в Music/Expressive
  * (с резервным сохранением в память приложения) и сразу видны в медиатеке.
+ *
+ * Один и тот же метод [request] используется всеми экранами. Для источников
+ * с несколькими вариантами качества он поднимает [qualityPrompt], а AppRoot
+ * показывает выразительный диалог выбора. Если выбор не нужен — сразу ставит
+ * задачу в очередь.
  */
 class DownloadRepository(
     private val context: Context,
     private val db: MusicDatabase,
+    private val preferences: PreferencesRepository,
 ) {
 
     private val workManager: WorkManager get() = WorkManager.getInstance(context)
+
+    private val _qualityPrompt = MutableStateFlow<Track?>(null)
+    val qualityPrompt: StateFlow<Track?> = _qualityPrompt.asStateFlow()
 
     fun observe(): Flow<List<DownloadEntity>> = db.downloads().observeAll()
 
@@ -34,7 +49,42 @@ class DownloadRepository(
     suspend fun isDownloaded(trackId: String): Boolean =
         db.downloads().byId(trackId)?.status == DownloadEntity.STATUS_DONE
 
-    suspend fun enqueue(track: Track) {
+    /** Точка входа для всех кнопок «Скачать»: при необходимости спрашивает качество. */
+    suspend fun request(track: Track) {
+        val existing = db.downloads().byId(track.id)
+        if (existing != null) {
+            if (existing.status == DownloadEntity.STATUS_DONE && !existing.localUri.isNullOrBlank()) return
+            if (existing.status == DownloadEntity.STATUS_QUEUED ||
+                existing.status == DownloadEntity.STATUS_RUNNING
+            ) {
+                return
+            }
+        }
+
+        if (!StreamQuality.supportsDownloadChoice(track.sourceId) ||
+            !preferences.askDownloadQualityOnce()
+        ) {
+            enqueue(track)
+            return
+        }
+        _qualityPrompt.value = track
+    }
+
+    fun dismissQualityPrompt() {
+        _qualityPrompt.value = null
+    }
+
+    suspend fun confirmQuality(
+        track: Track,
+        quality: StreamQuality,
+        rememberChoice: Boolean,
+    ) {
+        _qualityPrompt.value = null
+        if (rememberChoice) preferences.setDownloadQuality(quality)
+        enqueue(track, quality)
+    }
+
+    suspend fun enqueue(track: Track, quality: StreamQuality? = null) {
         val existing = db.downloads().byId(track.id)
         if (existing?.status == DownloadEntity.STATUS_DONE && !existing.localUri.isNullOrBlank()) return
 
@@ -56,6 +106,7 @@ class DownloadRepository(
             )
         )
 
+        val requestedQuality = quality ?: preferences.downloadQualityOnce()
         val request = OneTimeWorkRequestBuilder<DownloadWorker>()
             .setInputData(
                 workDataOf(
@@ -64,12 +115,16 @@ class DownloadRepository(
                     DownloadWorker.KEY_TITLE to track.title,
                     DownloadWorker.KEY_ARTIST to track.artist,
                     DownloadWorker.KEY_ALBUM to track.album,
+                    DownloadWorker.KEY_ALBUM_KEY to track.albumKey,
                     DownloadWorker.KEY_ARTWORK to track.artworkUri,
                     DownloadWorker.KEY_LYRICS_KEY to track.lyricsKey,
                     DownloadWorker.KEY_IS_LOCAL to track.isLocal,
                     DownloadWorker.KEY_DURATION_MS to (track.durationMs ?: -1L),
+                    DownloadWorker.KEY_TRACK_NUMBER to (track.trackNumber ?: -1),
+                    DownloadWorker.KEY_YEAR to track.year,
                     DownloadWorker.KEY_SOURCE_ID to track.sourceId,
                     DownloadWorker.KEY_SOURCE_NAME to track.sourceName,
+                    DownloadWorker.KEY_QUALITY to requestedQuality.id,
                 )
             )
             .setConstraints(
@@ -78,13 +133,33 @@ class DownloadRepository(
                     .build()
             )
             .addTag(TAG)
+            .addTag(tagFor(track.id))
             .build()
 
-        workManager.enqueueUniqueWork(uniqueName(track.id), ExistingWorkPolicy.REPLACE, request)
+        if (preferences.parallelDownloadsOnce()) {
+            // Экспериментальный режим: каждая загрузка — независимая параллельная задача.
+            workManager.enqueueUniqueWork(uniqueName(track.id), ExistingWorkPolicy.REPLACE, request)
+        } else {
+            // Обычный режим: одна последовательная очередь, чтобы не перегружать сеть.
+            workManager.enqueueUniqueWork(QUEUE_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+        }
+    }
+
+    /** Повторить одну неудачную загрузку, используя сохранённые метаданные трека. */
+    suspend fun retry(trackId: String) {
+        val saved = db.savedTracks().byId(trackId) ?: return
+        enqueue(saved.toDomain())
+    }
+
+    suspend fun retryAllFailed() {
+        observe().first()
+            .filter { it.status == DownloadEntity.STATUS_FAILED }
+            .forEach { retry(it.trackId) }
     }
 
     suspend fun remove(trackId: String) {
         val entity = db.downloads().byId(trackId)
+        workManager.cancelAllWorkByTag(tagFor(trackId))
         workManager.cancelUniqueWork(uniqueName(trackId))
         entity?.localUri?.let { uri ->
             runCatching {
@@ -100,12 +175,21 @@ class DownloadRepository(
     }
 
     fun cancel(trackId: String) {
+        workManager.cancelAllWorkByTag(tagFor(trackId))
         workManager.cancelUniqueWork(uniqueName(trackId))
+    }
+
+    fun cancelAll() {
+        workManager.cancelAllWorkByTag(TAG)
+        workManager.cancelUniqueWork(QUEUE_NAME)
     }
 
     private fun uniqueName(trackId: String) = "download:$trackId"
 
+    private fun tagFor(trackId: String) = "download-track:$trackId"
+
     companion object {
         const val TAG = "expressive-downloads"
+        const val QUEUE_NAME = "expressive-downloads-queue"
     }
 }

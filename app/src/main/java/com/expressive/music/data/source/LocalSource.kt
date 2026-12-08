@@ -68,6 +68,29 @@ class LocalSource(
 
     override suspend fun resolveUrl(url: String): List<Track> = emptyList()
 
+    override suspend fun searchAlbums(query: String, limit: Int): List<Album> =
+        withContext(Dispatchers.IO) {
+            if (!isAvailable || query.isBlank()) return@withContext emptyList()
+            val like = "%${query.trim()}%"
+            val tracks = load(
+                selection = "$selection AND (${MediaStore.Audio.Media.ALBUM} LIKE ? OR " +
+                    "${MediaStore.Audio.Media.ARTIST} LIKE ?)",
+                selectionArgs = selectionArgs + arrayOf(like, like),
+                limit = 4000,
+            )
+            val q = query.trim().lowercase()
+            buildAlbums(tracks)
+                .filter { album ->
+                    album.title.lowercase().contains(q) || album.artist.lowercase().contains(q)
+                }
+                .take(limit)
+        }
+
+    override suspend fun albumTracks(albumKey: String): List<Track> {
+        val albumId = albumKey.removePrefix("local:").toLongOrNull() ?: return emptyList()
+        return tracksOfAlbum(albumId)
+    }
+
     suspend fun recent(limit: Int = 20): List<Track> = withContext(Dispatchers.IO) {
         if (!isAvailable) return@withContext emptyList()
         load(orderBy = "${MediaStore.Audio.Media.DATE_ADDED} DESC", limit = limit)
@@ -123,6 +146,9 @@ class LocalSource(
                         trackCount = items.size,
                         year = items.firstNotNullOfOrNull { it.year?.toIntOrNull() },
                         sourceId = first.sourceId,
+                        sourceName = items.firstNotNullOfOrNull {
+                            it.sourceName.takeIf(String::isNotBlank)
+                        } ?: "Устройство",
                     )
                 }
                 .sortedBy { it.title.lowercase() }
@@ -198,7 +224,7 @@ class LocalSource(
                     artworkUri = artwork,
                     playbackUri = ContentUris.withAppendedId(uri, mediaId).toString(),
                     sourceId = id,
-                    sourceName = title,
+                    sourceName = this.title,
                     trackNumber = trackNo,
                     isLive = false,
                     year = year,
