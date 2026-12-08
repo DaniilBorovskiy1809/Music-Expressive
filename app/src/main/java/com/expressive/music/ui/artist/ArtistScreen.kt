@@ -58,6 +58,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.expressive.music.data.model.Album
 import com.expressive.music.data.model.Track
+import com.expressive.music.ui.components.DownloadIconButton
 import com.expressive.music.ui.components.Artwork
 import com.expressive.music.ui.components.EmptyState
 import com.expressive.music.ui.components.PlaylistPickerDialog
@@ -208,14 +209,10 @@ fun ArtistScreen(
                             else track.sourceName,
                             trailing = {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    IconButton(onClick = { viewModel.download(track) }) {
-                                        Icon(
-                                            imageVector = Icons.Default.Download,
-                                            contentDescription = "Скачать",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
+                                    DownloadIconButton(
+                                        track = track,
+                                        onDownload = { viewModel.download(track) },
+                                    )
                                     TrackActionsMenu(
                                         track = track,
                                         onPlayNext = { viewModel.addToQueue(track) },

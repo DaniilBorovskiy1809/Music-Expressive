@@ -111,6 +111,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.expressive.music.data.db.DownloadEntity
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -155,6 +156,7 @@ fun PlayerScreen(
     val clipState by viewModel.clipState.collectAsStateWithLifecycle()
     val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
     val downloadedIds by viewModel.downloadedIds.collectAsStateWithLifecycle()
+    val downloadRows by viewModel.downloadRows.collectAsStateWithLifecycle()
     val radioLoading by viewModel.radioLoading.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle(initialValue = emptyList())
     val context = LocalContext.current
@@ -343,6 +345,9 @@ fun PlayerScreen(
                 }
 
                 val isDownloaded = track != null && downloadedIds.contains(track.id)
+                val downloadRow = track?.let { downloadRows[it.id] }
+                val downloadRunning = downloadRow?.status == DownloadEntity.STATUS_RUNNING
+                val downloadQueued = downloadRow?.status == DownloadEntity.STATUS_QUEUED
                 Box(
                     modifier = Modifier
                         .size(44.dp)
@@ -351,15 +356,30 @@ fun PlayerScreen(
                             if (isDownloaded) MaterialTheme.colorScheme.primaryContainer
                             else Color.White.copy(alpha = 0.12f),
                         )
-                        .clickable(enabled = track != null && !isDownloaded) { viewModel.download() },
+                        .clickable(
+                            enabled = track != null && !isDownloaded && !downloadRunning && !downloadQueued,
+                        ) { viewModel.download() },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = if (isDownloaded) Icons.Default.DownloadDone else Icons.Default.Download,
-                        contentDescription = if (isDownloaded) "Скачано" else "Скачать",
-                        tint = if (isDownloaded) MaterialTheme.colorScheme.onPrimaryContainer else Color.White,
-                        modifier = Modifier.size(21.dp),
-                    )
+                    when {
+                        downloadRunning || downloadQueued -> CircularProgressIndicator(
+                            progress = if (downloadRunning) {
+                                { ((downloadRow?.progress ?: 0).coerceIn(0, 100) / 100f) }
+                            } else {
+                                { 0f }
+                            },
+                            color = Color.White,
+                            trackColor = Color.White.copy(alpha = 0.2f),
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        else -> Icon(
+                            imageVector = if (isDownloaded) Icons.Default.DownloadDone else Icons.Default.Download,
+                            contentDescription = if (isDownloaded) "Скачано" else "Скачать",
+                            tint = if (isDownloaded) MaterialTheme.colorScheme.onPrimaryContainer else Color.White,
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
                 }
             }
 

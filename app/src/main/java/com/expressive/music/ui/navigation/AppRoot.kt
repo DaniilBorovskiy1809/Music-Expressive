@@ -1,10 +1,12 @@
 package com.expressive.music.ui.navigation
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -82,6 +84,10 @@ object Routes {
     fun playlist(id: Long) = "playlist/$id"
 }
 
+private val TopLevelRoutes = setOf(Routes.HOME, Routes.SEARCH, Routes.LIBRARY, Routes.SETTINGS)
+
+private fun isTopLevelRoute(route: String?): Boolean = route != null && route in TopLevelRoutes
+
 @Composable
 fun AppRoot(
     onRequestPermissions: () -> Unit,
@@ -151,20 +157,77 @@ fun AppRoot(
                 startDestination = Routes.HOME,
                 modifier = Modifier.padding(padding),
                 enterTransition = {
-                    fadeIn(
-                        animationSpec = tween(
-                            durationMillis = ExpressiveMotion.DurationMedium1,
-                            easing = ExpressiveMotion.EmphasizedDecelerate,
-                        ),
-                    )
+                    val fromTop = isTopLevelRoute(initialState.destination.route)
+                    val toTop = isTopLevelRoute(targetState.destination.route)
+                    if (fromTop && toTop) {
+                        // Переключение вкладок: быстрый fade, без «долгого растворения».
+                        fadeIn(tween(150, easing = ExpressiveMotion.EmphasizedDecelerate)) +
+                            scaleIn(
+                                initialScale = 0.985f,
+                                animationSpec = tween(180, easing = ExpressiveMotion.EmphasizedDecelerate),
+                            )
+                    } else {
+                        slideIntoContainer(
+                            towards = SlideDirection.Left,
+                            animationSpec = tween(
+                                durationMillis = 280,
+                                easing = ExpressiveMotion.EmphasizedDecelerate,
+                            ),
+                        ) + fadeIn(tween(160))
+                    }
                 },
                 exitTransition = {
-                    fadeOut(
-                        animationSpec = tween(
-                            durationMillis = ExpressiveMotion.DurationShort4,
-                            easing = ExpressiveMotion.EmphasizedAccelerate,
-                        ),
-                    )
+                    val fromTop = isTopLevelRoute(initialState.destination.route)
+                    val toTop = isTopLevelRoute(targetState.destination.route)
+                    if (fromTop && toTop) {
+                        fadeOut(tween(110, easing = ExpressiveMotion.EmphasizedAccelerate))
+                    } else if (toTop) {
+                        slideOutOfContainer(
+                            towards = SlideDirection.Right,
+                            animationSpec = tween(
+                                durationMillis = 240,
+                                easing = ExpressiveMotion.EmphasizedAccelerate,
+                            ),
+                        ) + fadeOut(tween(130))
+                    } else {
+                        slideOutOfContainer(
+                            towards = SlideDirection.Left,
+                            animationSpec = tween(
+                                durationMillis = 240,
+                                easing = ExpressiveMotion.EmphasizedAccelerate,
+                            ),
+                        ) + fadeOut(tween(130))
+                    }
+                },
+                popEnterTransition = {
+                    val fromTop = isTopLevelRoute(initialState.destination.route)
+                    val toTop = isTopLevelRoute(targetState.destination.route)
+                    if (fromTop && toTop) {
+                        fadeIn(tween(150, easing = ExpressiveMotion.EmphasizedDecelerate))
+                    } else {
+                        slideIntoContainer(
+                            towards = SlideDirection.Right,
+                            animationSpec = tween(
+                                durationMillis = 280,
+                                easing = ExpressiveMotion.EmphasizedDecelerate,
+                            ),
+                        ) + fadeIn(tween(160))
+                    }
+                },
+                popExitTransition = {
+                    val fromTop = isTopLevelRoute(initialState.destination.route)
+                    val toTop = isTopLevelRoute(targetState.destination.route)
+                    if (fromTop && toTop) {
+                        fadeOut(tween(110, easing = ExpressiveMotion.EmphasizedAccelerate))
+                    } else {
+                        slideOutOfContainer(
+                            towards = SlideDirection.Right,
+                            animationSpec = tween(
+                                durationMillis = 240,
+                                easing = ExpressiveMotion.EmphasizedAccelerate,
+                            ),
+                        ) + fadeOut(tween(130))
+                    }
                 },
             ) {
             composable(Routes.HOME) {

@@ -57,6 +57,7 @@ import com.expressive.music.ui.components.Artwork
 import com.expressive.music.ui.components.Chip
 import com.expressive.music.ui.components.ConnectedButtonGroup
 import com.expressive.music.ui.components.ConnectedGroupItem
+import com.expressive.music.ui.components.DownloadIconButton
 import com.expressive.music.ui.components.EmptyState
 import com.expressive.music.ui.components.PlaylistPickerDialog
 import com.expressive.music.ui.components.SectionHeader
@@ -320,14 +321,10 @@ fun SearchScreen(
                                             Spacer(modifier = Modifier.width(4.dp))
                                         }
                                         if (!track.isLocal) {
-                                            IconButton(onClick = { viewModel.download(track) }) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Download,
-                                                    contentDescription = "Скачать",
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(20.dp),
-                                                )
-                                            }
+                                            DownloadIconButton(
+                                                track = track,
+                                                onDownload = { viewModel.download(track) },
+                                            )
                                         }
                                         TrackActionsMenu(
                                             track = track,

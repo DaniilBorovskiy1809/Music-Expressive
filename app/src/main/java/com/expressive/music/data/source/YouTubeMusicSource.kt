@@ -42,11 +42,15 @@ class YouTubeMusicSource : MusicSource {
     override suspend fun search(query: String, limit: Int): List<Track> {
         if (query.isBlank()) return emptyList()
 
-        // 1) Мгновенный поиск через NewPipeExtractor (YouTube Music — все песни мира, без зеркал)
+        // 1) Настоящий поиск YouTube Music: песни из каталога, а не видеоклипы.
+        val ytmTracks = runCatching { ytmSearch(query).tracks }.getOrDefault(emptyList())
+        if (ytmTracks.isNotEmpty()) return ytmTracks.take(limit)
+
+        // 2) Резерв: NewPipe (на случай изменения ответа InnerTube).
         val npTracks = runCatching { NewPipeBridge.searchYouTubeMusic(query, limit) }.getOrNull()
         if (!npTracks.isNullOrEmpty()) return npTracks
 
-        // 2) Резерв: прямой InnerTube search (с ленивым URI ytmusic://)
+        // 3) Последний резерв: обычный InnerTube search.
         val candidates = runCatching { searchInnerTubeCandidates(query, limit.coerceAtMost(20)) }.getOrNull()
         if (!candidates.isNullOrEmpty()) {
             return candidates.map { c ->
@@ -67,13 +71,21 @@ class YouTubeMusicSource : MusicSource {
         return emptyList()
     }
 
-    override suspend fun searchAlbums(query: String, limit: Int): List<Album> =
-        NewPipeBridge.searchAlbums(id, query, limit)
+    override suspend fun searchAlbums(query: String, limit: Int): List<Album> {
+        if (query.isBlank()) return emptyList()
+        val ytmAlbums = runCatching { ytmSearch(query).albums }.getOrDefault(emptyList())
+        if (ytmAlbums.isNotEmpty()) return ytmAlbums.take(limit)
+        return NewPipeBridge.searchAlbums(id, query, limit)
+    }
 
     override suspend fun albumTracks(albumKey: String): List<Track> {
-        val url = albumKey.substringAfter('|', "").trim()
-        if (url.isBlank()) return emptyList()
-        return NewPipeBridge.playlistTracks(id, url)
+        val opaque = albumKey.substringAfter('|', "").trim()
+        if (opaque.isBlank()) return emptyList()
+        if (isYtmAlbumId(opaque)) {
+            val tracks = runCatching { browseYtmAlbum(opaque) }.getOrDefault(emptyList())
+            if (tracks.isNotEmpty()) return tracks
+        }
+        return NewPipeBridge.playlistTracks(id, opaque)
     }
 
     override suspend fun resolveUrl(url: String): List<Track> {
@@ -117,6 +129,254 @@ class YouTubeMusicSource : MusicSource {
         }
         return null
     }
+
+    // ---------------------------------------------------------- YouTube Music
+
+    private data class YtmSearchResult(
+        val tracks: List<Track>,
+        val albums: List<Album>,
+    )
+
+    private val ytmContext = """
+        "context": {
+          "client": {
+            "clientName": "WEB_REMIX",
+            "clientVersion": "1.20241120.01.00",
+            "hl": "ru",
+            "gl": "RU"
+          }
+        }
+    """.trimIndent()
+
+    private suspend fun ytmSearch(query: String): YtmSearchResult {
+        val payload = """{ $ytmContext, "query": ${JsonPrimitive(query)} }"""
+        val root = ytmPost("search", payload) ?: return YtmSearchResult(emptyList(), emptyList())
+
+        val tracks = LinkedHashMap<String, Track>()
+        val albums = LinkedHashMap<String, Album>()
+        walkYtm(root) { obj ->
+            (obj["musicResponsiveListItemRenderer"] as? JsonObject)?.let { renderer ->
+                parseYtmTrack(renderer)?.let { tracks.putIfAbsent(it.id, it) }
+            }
+            (obj["musicTwoRowItemRenderer"] as? JsonObject)?.let { renderer ->
+                parseYtmAlbum(renderer)?.let { albums.putIfAbsent(it.key, it) }
+            }
+        }
+        return YtmSearchResult(tracks.values.toList(), albums.values.toList())
+    }
+
+    private suspend fun browseYtmAlbum(albumId: String): List<Track> {
+        val payload = """{ $ytmContext, "browseId": ${JsonPrimitive(albumId)} }"""
+        val root = ytmPost("browse", payload) ?: return emptyList()
+
+        var albumTitle: String? = null
+        var albumArtist: String? = null
+        var albumArt: String? = null
+        var albumYear: String? = null
+
+        walkYtm(root) { obj ->
+            val header = (obj["musicAlbumReleaseDetailRenderer"] as? JsonObject)
+                ?: (obj["musicResponsiveHeaderRenderer"] as? JsonObject)
+            if (header != null) {
+                albumTitle = albumTitle ?: extractRunsText(header["title"])
+                albumArtist = albumArtist ?: extractRunsText(header["subtitle"])
+                    ?.substringBefore("•")?.trim()?.takeIf { it.isNotBlank() }
+                albumArt = albumArt ?: findYtmArtwork(header)
+                albumYear = albumYear ?: extractRunsText(header["subtitle"])
+                    ?.let { yearRegex.find(it)?.value }
+            }
+        }
+
+        val albumKey = "ytmusic|$albumId"
+        val tracks = LinkedHashMap<String, Track>()
+        walkYtm(root) { obj ->
+            (obj["musicResponsiveListItemRenderer"] as? JsonObject)?.let { renderer ->
+                val track = parseYtmTrack(
+                    renderer = renderer,
+                    albumFallback = albumTitle,
+                    albumKeyFallback = albumKey,
+                    artworkFallback = albumArt,
+                    yearFallback = albumYear,
+                    artistFallback = albumArtist,
+                )
+                if (track != null) tracks.putIfAbsent(track.id, track)
+            }
+        }
+        return tracks.values.toList()
+    }
+
+    private suspend fun ytmPost(path: String, payload: String): JsonObject? {
+        val hosts = listOf("https://music.youtube.com", "https://www.youtube.com")
+        for (host in hosts) {
+            val request = Request.Builder()
+                .url("$host/youtubei/v1/$path?prettyPrint=false")
+                .post(payload.toRequestBody(jsonMediaType))
+                .header("Content-Type", "application/json; charset=utf-8")
+                .header("User-Agent", Http.BROWSER_USER_AGENT)
+                .header("X-YouTube-Client-Name", "67")
+                .header("X-YouTube-Client-Version", "1.20241120.01.00")
+                .header("Origin", "https://music.youtube.com")
+                .header("Referer", "https://music.youtube.com/")
+                .build()
+            val body = runCatching {
+                Http.newCall(request).use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    resp.body?.string()
+                }
+            }.getOrNull()
+            if (!body.isNullOrBlank()) {
+                return runCatching {
+                    Http.json.parseToJsonElement(body) as? JsonObject
+                }.getOrNull()
+            }
+        }
+        return null
+    }
+
+    private fun parseYtmTrack(
+        renderer: JsonObject,
+        albumFallback: String? = null,
+        albumKeyFallback: String? = null,
+        artworkFallback: String? = null,
+        yearFallback: String? = null,
+        artistFallback: String? = null,
+    ): Track? {
+        val videoId = (renderer["playlistItemData"] as? JsonObject)?.str("videoId")
+            ?.takeIf { it.length == 11 }
+            ?: return null
+        val columns = renderer["flexColumns"] as? JsonArray
+        val title = ytmColumnText(columns, 0)?.takeIf { it.isNotBlank() } ?: return null
+        val subtitle = ytmColumnText(columns, 1).orEmpty()
+        val parts = subtitle.split("•").map { it.trim() }.filter { it.isNotBlank() }
+        val artist = artistFallback?.takeIf { it.isNotBlank() }
+            ?: parts.firstOrNull()?.let(::cleanArtist)
+            ?: "Неизвестный"
+        val albumFromSubtitle = parts.drop(1).firstOrNull { part ->
+            part.length > 1 && !yearRegex.matches(part) && !part.contains("трек", true) &&
+                !part.contains("song", true) && !part.contains("single", true)
+        }
+        val albumKey = albumKeyFallback ?: ytmAlbumId(renderer)?.let { "ytmusic|$it" }
+        val artwork = findYtmArtwork(renderer)
+            ?: artworkFallback
+            ?: NewPipeBridge.ytThumbnail(videoId)
+        val duration = (renderer["fixedColumns"] as? JsonArray)
+            ?.filterIsInstance<JsonObject>()
+            ?.firstNotNullOfOrNull { col ->
+                val fixed = col["musicResponsiveListItemFixedColumnRenderer"] as? JsonObject
+                parseDurationMs(extractSimpleText(fixed?["text"]) ?: extractRunsText(fixed?["text"]))
+            }
+        val trackNumber = renderer["index"]?.let { extractRunsText(it) }?.trim()?.toIntOrNull()
+            ?: ((renderer["fixedColumns"] as? JsonArray)?.firstOrNull() as? JsonObject)
+                ?.let { extractSimpleText(it) }?.toIntOrNull()
+
+        return Track(
+            id = "ytmusic:$videoId",
+            title = title,
+            artist = artist,
+            album = albumFallback ?: albumFromSubtitle,
+            albumKey = albumKey,
+            durationMs = duration,
+            artworkUri = hiResYtmArtwork(artwork),
+            playbackUri = NewPipeBridge.PREFIX_YTMUSIC + videoId,
+            sourceId = id,
+            sourceName = this.title,
+            trackNumber = trackNumber,
+            year = yearFallback ?: parts.firstOrNull { yearRegex.matches(it) },
+        )
+    }
+
+    private fun parseYtmAlbum(renderer: JsonObject): Album? {
+        val browseId = ((renderer["navigationEndpoint"] as? JsonObject)
+            ?.get("browseEndpoint") as? JsonObject)?.str("browseId")
+            ?: return null
+        if (!isYtmAlbumId(browseId)) return null
+        val title = extractRunsText(renderer["title"])?.takeIf { it.isNotBlank() } ?: return null
+        val subtitle = extractRunsText(renderer["subtitle"]).orEmpty()
+        val parts = subtitle.split("•").map { it.trim() }.filter { it.isNotBlank() }
+        val artist = parts.firstOrNull()?.let(::cleanArtist)?.takeIf { it.isNotBlank() }
+            ?: "YouTube Music"
+        val year = parts.firstOrNull { yearRegex.matches(it) }?.toIntOrNull()
+        val artwork = findYtmArtwork(renderer)
+
+        return Album(
+            key = "ytmusic|$browseId",
+            title = title,
+            artist = artist,
+            artworkUri = hiResYtmArtwork(artwork),
+            trackCount = parts.firstNotNullOfOrNull { part ->
+                Regex("""(\d+)\s*(трек|song|пес)""", RegexOption.IGNORE_CASE)
+                    .find(part)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            } ?: 0,
+            year = year,
+            sourceId = id,
+            sourceName = this.title,
+        )
+    }
+
+    private fun ytmColumnText(columns: JsonArray?, index: Int): String? {
+        val column = (columns?.getOrNull(index) as? JsonObject) ?: return null
+        val renderer = column["musicResponsiveListItemFlexColumnRenderer"] as? JsonObject
+            ?: return null
+        val text = renderer["text"] ?: return null
+        return extractRunsText(text) ?: extractSimpleText(text)
+    }
+
+    private fun ytmAlbumId(renderer: JsonObject): String? {
+        var found: String? = null
+        walkYtm(renderer) { obj ->
+            if (found == null) {
+                val id = ((obj["browseEndpoint"] as? JsonObject)?.str("browseId"))
+                if (id != null && isYtmAlbumId(id)) found = id
+            }
+        }
+        return found
+    }
+
+    private fun isYtmAlbumId(value: String): Boolean =
+        value.startsWith("MPRE", ignoreCase = true) ||
+            value.startsWith("OLAK5", ignoreCase = true)
+
+    private fun walkYtm(node: JsonElement, visit: (JsonObject) -> Unit) {
+        when (node) {
+            is JsonObject -> {
+                visit(node)
+                node.values.forEach { walkYtm(it, visit) }
+            }
+            is JsonArray -> node.forEach { walkYtm(it, visit) }
+            else -> Unit
+        }
+    }
+
+    private fun findYtmArtwork(root: JsonObject): String? {
+        var best: String? = null
+        var bestWidth = -1
+        walkYtm(root) { obj ->
+            val thumb = ((obj["musicThumbnailRenderer"] as? JsonObject)
+                ?.get("thumbnail") as? JsonObject)
+                ?: ((obj["croppedSquareThumbnailRenderer"] as? JsonObject)
+                    ?.get("thumbnail") as? JsonObject)
+            val thumbs = thumb?.get("thumbnails") as? JsonArray ?: return@walkYtm
+            thumbs.filterIsInstance<JsonObject>().forEach { item ->
+                val url = item.str("url") ?: return@forEach
+                val width = item.intVal("width") ?: 0
+                if (width >= bestWidth) {
+                    bestWidth = width
+                    best = url
+                }
+            }
+        }
+        return best
+    }
+
+    private fun hiResYtmArtwork(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        if (url.contains("googleusercontent.com")) {
+            return Regex("""=w\d+-h\d+""").replace(url, "=w1200-h1200")
+        }
+        return NewPipeBridge.hiResThumbnail(url)
+    }
+
+    private val yearRegex = Regex("""^(19|20)\d{2}$""")
 
     // ------------------------------------------------------------- InnerTube (direct)
 

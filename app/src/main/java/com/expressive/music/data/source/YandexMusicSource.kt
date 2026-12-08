@@ -308,9 +308,22 @@ class YandexMusicSource : MusicSource {
     }
 
     private suspend fun fetchDownloadInfo(key: String): List<YandexDownloadOption> {
-        val body = runCatching {
-            Http.bodyString("$BASE/tracks/$key/download-info", baseHeaders())
-        }.getOrNull() ?: return emptyList()
+        // Если OAuth-токен просрочен/невалиден, Яндекс отвечает 401.
+        // Для обычного потока пробуем и анонимный запрос, чтобы плеер не
+        // перелистывал треки из-за состояния аккаунта.
+        val headerVariants = buildList {
+            if (!YandexSession.token.isNullOrBlank()) add(baseHeaders())
+            add(baseHeaders(token = null))
+        }.distinct()
+
+        var body: String? = null
+        for (headers in headerVariants) {
+            body = runCatching {
+                Http.bodyString("$BASE/tracks/$key/download-info", headers)
+            }.getOrNull()
+            if (!body.isNullOrBlank()) break
+        }
+        if (body.isNullOrBlank()) return emptyList()
 
         val items = resultOf(body) as? JsonArray ?: return emptyList()
         return items.filterIsInstance<JsonObject>().mapNotNull { item ->

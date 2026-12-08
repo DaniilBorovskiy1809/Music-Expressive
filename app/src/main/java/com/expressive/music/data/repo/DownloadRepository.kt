@@ -44,6 +44,9 @@ class DownloadRepository(
 
     fun observe(): Flow<List<DownloadEntity>> = db.downloads().observeAll()
 
+    fun observeTrack(trackId: String): Flow<DownloadEntity?> =
+        db.downloads().observeByTrackId(trackId)
+
     suspend fun statusOf(trackId: String): DownloadEntity? = db.downloads().byId(trackId)
 
     suspend fun isDownloaded(trackId: String): Boolean =

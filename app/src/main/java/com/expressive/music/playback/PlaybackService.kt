@@ -4,13 +4,18 @@ import android.content.Intent
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.expressive.music.MainActivity
-import com.expressive.music.data.net.Http
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Фоновый сервис: уведомление с управлением, блокировка экрана,
@@ -20,6 +25,9 @@ class PlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
     private var player: ExoPlayer? = null
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var errorRetryJob: Job? = null
+    private var errorRetries = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -29,23 +37,23 @@ class PlaybackService : MediaSessionService() {
             .setUsage(C.USAGE_MEDIA)
             .build()
 
-        // YouTube проверяет identity/referer даже у части googlevideo-потоков.
-        // Браузерные заголовки убирают «ошибку 153» и 403 при старте трека.
-        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent(Http.BROWSER_USER_AGENT)
-            .setDefaultRequestProperties(
-                mapOf(
-                    "Referer" to "https://www.youtube.com/",
-                    "Origin" to "https://www.youtube.com",
-                ),
-            )
-        val mediaSourceFactory = DefaultMediaSourceFactory(httpDataSourceFactory)
+        // Referer/Origin нужны только YouTube. Для Яндекса и TIDAL они
+        // приводят к 403, поэтому заголовки выбираются по хосту потока.
+        val mediaSourceFactory = DefaultMediaSourceFactory(SmartHttpDataSourceFactory())
 
         val exoPlayer = ExoPlayer.Builder(this)
             .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
+            // Короткие просадки сети не должны обрывать трек.
+            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(10))
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 45_000,
+                /* maxBufferMs = */ 120_000,
+                /* bufferForPlaybackMs = */ 2_500,
+                /* bufferForPlaybackAfterRebufferMs = */ 5_000,
+            )
             .build()
 
         exoPlayer.addListener(object : Player.Listener {
@@ -53,8 +61,30 @@ class PlaybackService : MediaSessionService() {
                 AudioEffectsManager.attach(audioSessionId)
             }
 
+            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                errorRetries = 0
+                errorRetryJob?.cancel()
+            }
+
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                // не роняем очередь: переходим к следующему треку, если есть
+                val transientIo = error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                    error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                    error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+                if (transientIo && errorRetries < 2) {
+                    errorRetries++
+                    val position = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    errorRetryJob?.cancel()
+                    errorRetryJob = serviceScope.launch {
+                        delay(1_200L * errorRetries)
+                        exoPlayer.seekTo(position)
+                        exoPlayer.prepare()
+                        exoPlayer.play()
+                    }
+                    return
+                }
+
+                errorRetries = 0
+                // Не роняем очередь: переходим к следующему треку, если он есть.
                 if (exoPlayer.hasNextMediaItem()) {
                     exoPlayer.seekToNextMediaItem()
                     exoPlayer.prepare()
@@ -89,6 +119,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        errorRetryJob?.cancel()
         AudioEffectsManager.release()
         mediaSession?.run {
             player.release()

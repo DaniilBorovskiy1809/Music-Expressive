@@ -56,6 +56,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _downloadedIds = MutableStateFlow<Set<String>>(emptySet())
     val downloadedIds: StateFlow<Set<String>> = _downloadedIds.asStateFlow()
 
+    private val _downloadRows = MutableStateFlow<Map<String, DownloadEntity>>(emptyMap())
+    val downloadRows: StateFlow<Map<String, DownloadEntity>> = _downloadRows.asStateFlow()
+
     private val _radioLoading = MutableStateFlow(false)
     val radioLoading: StateFlow<Boolean> = _radioLoading.asStateFlow()
 
@@ -67,6 +70,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
         viewModelScope.launch {
             container.downloads.observe().collect { rows ->
+                _downloadRows.value = rows.associateBy { it.trackId }
                 _downloadedIds.value = rows.filter { it.status == DownloadEntity.STATUS_DONE }
                     .map { it.trackId }.toSet()
             }

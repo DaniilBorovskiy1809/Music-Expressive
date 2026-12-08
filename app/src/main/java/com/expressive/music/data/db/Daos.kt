@@ -167,6 +167,9 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads WHERE trackId = :trackId")
     suspend fun byId(trackId: String): DownloadEntity?
 
+    @Query("SELECT * FROM downloads WHERE trackId = :trackId")
+    fun observeByTrackId(trackId: String): Flow<DownloadEntity?>
+
     @Query("DELETE FROM downloads WHERE trackId = :trackId")
     suspend fun delete(trackId: String)
 

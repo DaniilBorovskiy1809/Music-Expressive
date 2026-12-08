@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Check
@@ -36,6 +37,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -47,21 +49,25 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.expressive.music.data.db.DownloadEntity
 import com.expressive.music.data.model.Playlist
 import com.expressive.music.data.model.Track
 import com.expressive.music.data.source.StreamInspector
 import com.expressive.music.data.source.StreamProbe
 import com.expressive.music.data.source.StreamQuality
 import com.expressive.music.ui.LocalAlbumNavigation
+import com.expressive.music.ui.LocalApp
 import com.expressive.music.ui.theme.ExpressiveCorners
 import com.expressive.music.util.formatDuration
 import java.util.Locale
+import kotlinx.coroutines.flow.flowOf
 
 /** Контекстное меню строки трека: очередь, загрузка, избранное, плейлист. */
 @Composable
@@ -78,6 +84,12 @@ fun TrackActionsMenu(
     var showInfo by remember { mutableStateOf(false) }
     val navigateToAlbum = LocalAlbumNavigation.current
     val albumKey = track.albumKey
+    val container = LocalApp.current
+    val downloadRow by remember(container, track.id) {
+        container?.downloads?.observeTrack(track.id) ?: flowOf(null)
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val downloadBusy = downloadRow?.status == DownloadEntity.STATUS_QUEUED ||
+        downloadRow?.status == DownloadEntity.STATUS_RUNNING
 
     Box {
         IconButton(onClick = { expanded = true }) {
@@ -127,9 +139,35 @@ fun TrackActionsMenu(
                 )
             }
             if (onDownload != null) {
+                val running = downloadRow?.status == DownloadEntity.STATUS_RUNNING
                 DropdownMenuItem(
-                    text = { Text("Скачать") },
-                    leadingIcon = { Icon(Icons.Default.Download, contentDescription = null) },
+                    enabled = !downloadBusy,
+                    text = {
+                        Column {
+                            Text(downloadMenuLabel(downloadRow))
+                            if (running) {
+                                LinearProgressIndicator(
+                                    progress = { (downloadRow?.progress ?: 0).coerceIn(0, 100) / 100f },
+                                    modifier = Modifier
+                                        .padding(top = 6.dp)
+                                        .fillMaxWidth(),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                )
+                            }
+                        }
+                    },
+                    leadingIcon = {
+                        when {
+                            downloadRow?.status == DownloadEntity.STATUS_DONE ->
+                                Icon(Icons.Default.DownloadDone, contentDescription = null)
+                            running -> CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            else -> Icon(Icons.Default.Download, contentDescription = null)
+                        }
+                    },
                     onClick = { expanded = false; onDownload() },
                 )
             }
@@ -161,12 +199,61 @@ fun TrackActionsMenu(
     }
 }
 
+/** Компактная кнопка загрузки: очередь, прогресс и готовое состояние видны сразу. */
+@Composable
+fun DownloadIconButton(
+    track: Track,
+    onDownload: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val container = LocalApp.current
+    val row by remember(container, track.id) {
+        container?.downloads?.observeTrack(track.id) ?: flowOf(null)
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val busy = row?.status == DownloadEntity.STATUS_QUEUED ||
+        row?.status == DownloadEntity.STATUS_RUNNING
+
+    IconButton(
+        onClick = onDownload,
+        enabled = !busy && row?.status != DownloadEntity.STATUS_DONE,
+        modifier = modifier,
+    ) {
+        when {
+            row?.status == DownloadEntity.STATUS_DONE -> Icon(
+                imageVector = Icons.Default.DownloadDone,
+                contentDescription = "Скачано",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            row?.status == DownloadEntity.STATUS_RUNNING -> CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                strokeWidth = 2.dp,
+            )
+            row?.status == DownloadEntity.STATUS_QUEUED -> CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                strokeWidth = 2.dp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            else -> Icon(
+                imageVector = Icons.Default.Download,
+                contentDescription = "Скачать",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
 /** Подробная информация об источнике и фактическом качестве потока. */
 @Composable
 fun TrackInfoDialog(track: Track, onDismiss: () -> Unit) {
     var probe by remember(track.playbackUri) { mutableStateOf<StreamProbe?>(null) }
     var loading by remember(track.playbackUri) { mutableStateOf(true) }
     var failed by remember(track.playbackUri) { mutableStateOf(false) }
+    val container = LocalApp.current
+    val downloadRow by remember(container, track.id) {
+        container?.downloads?.observeTrack(track.id) ?: flowOf(null)
+    }.collectAsStateWithLifecycle(initialValue = null)
 
     LaunchedEffect(track.playbackUri) {
         loading = true
@@ -235,6 +322,21 @@ fun TrackInfoDialog(track: Track, onDismiss: () -> Unit) {
                 }
 
                 DividerThin(modifier = Modifier.padding(vertical = 10.dp))
+                InfoRow("Загрузка", downloadStatusLine(downloadRow))
+                if (downloadRow?.status == DownloadEntity.STATUS_DONE) {
+                    InfoRow("Файл", downloadLocation(downloadRow))
+                }
+                if (downloadRow?.status == DownloadEntity.STATUS_RUNNING) {
+                    LinearProgressIndicator(
+                        progress = { (downloadRow?.progress ?: 0).coerceIn(0, 100) / 100f },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    )
+                }
+
                 InfoRow(
                     label = "Поток",
                     value = track.playbackUri.take(96) + if (track.playbackUri.length > 96) "…" else "",
@@ -273,6 +375,33 @@ private fun InfoRow(label: String, value: String, monospace: Boolean = false) {
             modifier = Modifier.weight(1f),
         )
     }
+}
+
+private fun downloadMenuLabel(row: DownloadEntity?): String = when (row?.status) {
+    DownloadEntity.STATUS_QUEUED -> "В очереди на загрузку"
+    DownloadEntity.STATUS_RUNNING -> "Скачивается… ${row.progress.coerceIn(0, 100)}%"
+    DownloadEntity.STATUS_DONE -> "Скачано"
+    DownloadEntity.STATUS_FAILED -> "Повторить загрузку"
+    else -> "Скачать"
+}
+
+private fun downloadStatusLine(row: DownloadEntity?): String = when (row?.status) {
+    DownloadEntity.STATUS_QUEUED -> "В очереди"
+    DownloadEntity.STATUS_RUNNING -> "Скачивается… ${row.progress.coerceIn(0, 100)}%"
+    DownloadEntity.STATUS_DONE -> "Скачано"
+    DownloadEntity.STATUS_FAILED -> "Ошибка: ${row.error ?: "неизвестно"}"
+    else -> "Не скачано"
+}
+
+private fun downloadLocation(row: DownloadEntity?): String {
+    val uri = row?.localUri.orEmpty()
+    if (uri.startsWith("file://")) {
+        val path = uri.removePrefix("file://")
+        val marker = "/Expressive/"
+        val tail = path.substringAfter(marker, path.substringAfterLast('/'))
+        return "Music/Expressive/$tail"
+    }
+    return "Music/Expressive"
 }
 
 private fun StreamProbe.qualityLine(): String {
