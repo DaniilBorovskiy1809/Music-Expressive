@@ -85,7 +85,6 @@ import com.expressive.music.data.repo.AccentPalette
 import com.expressive.music.data.repo.ThemeMode
 import com.expressive.music.data.repo.TrackStat
 import com.expressive.music.data.source.StreamQuality
-import com.expressive.music.data.source.VkMusicSource
 import com.expressive.music.playback.EqPreset
 import com.expressive.music.ui.components.Chip
 import com.expressive.music.ui.components.ConfirmDialog
@@ -680,14 +679,16 @@ fun SettingsScreen(
                         }
                         TextButton(
                             onClick = {
-                                runCatching {
-                                    val intent = Intent(
-                                        Intent.ACTION_VIEW,
-                                        Uri.parse(VkMusicSource.AUTH_URL),
-                                    ).addCategory(Intent.CATEGORY_BROWSABLE)
-                                    context.startActivity(
-                                        Intent.createChooser(intent, "Вход в VK Музыку"),
-                                    )
+                                viewModel.startVkAuth { url ->
+                                    runCatching {
+                                        val intent = Intent(
+                                            Intent.ACTION_VIEW,
+                                            Uri.parse(url),
+                                        ).addCategory(Intent.CATEGORY_BROWSABLE)
+                                        context.startActivity(
+                                            Intent.createChooser(intent, "Вход в VK Музыку"),
+                                        )
+                                    }
                                 }
                             },
                         ) {

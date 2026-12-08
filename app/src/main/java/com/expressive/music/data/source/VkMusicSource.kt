@@ -9,6 +9,21 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 
+/** Параметры запроса авторизации VK, который нужно сохранить между браузером и возвратом. */
+data class VkAuthRequest(
+    val url: String,
+    val verifier: String,
+    val deviceId: String,
+    val state: String,
+)
+
+/** Данные из redirect-ссылки VK после входа. */
+data class VkAuthRedirect(
+    val code: String?,
+    val state: String?,
+    val error: String?,
+)
+
 /** access_token VK, который настройки кладут из защищённого хранилища. */
 object VkSession {
     @Volatile
@@ -38,7 +53,7 @@ class VkMusicSource : MusicSource {
         withContext(Dispatchers.IO) {
             if (query.isBlank()) return@withContext emptyList()
             val token = VkSession.token?.takeIf { it.isNotBlank() }
-                ?: return@withContext emptyList()
+                ?: throw IllegalStateException("Войдите в VK Музыку, чтобы искать треки")
             val url = "https://api.vk.com/method/audio.search" +
                 "?q=${Uri.encode(query)}" +
                 "&search_own=1&performer_only=0&count=${limit.coerceIn(1, 100)}" +
@@ -187,33 +202,114 @@ class VkMusicSource : MusicSource {
         const val SOURCE_ID = "vk"
         const val SOURCE_TITLE = "VK Музыка"
         const val PREFIX = "vk://"
+
+        /** Официальный client_id Android-клиента VK Music. */
+        const val APP_ID = "51778446"
+
+        /** Схема возврата после OAuth. */
         const val REDIRECT_SCHEME = "vk51778446"
 
-        /**
-         * OAuth-страница VK с redirect_uri из официального Android-клиента
-         * (`vk51778446://authorize`). Такой redirect разрешён и позволяет
-         * поймать access_token через собственный intent-filter.
-         */
-        const val AUTH_URL =
-            "https://oauth.vk.com/authorize" +
-                "?client_id=51778446" +
-                "&scope=audio%2Coffline" +
-                "&redirect_uri=vk51778446%3A%2F%2Fauthorize" +
-                "&display=mobile&response_type=token&v=5.199"
+        /** Ровно тот redirect_uri, который разрешён для этого client_id. */
+        const val REDIRECT_URI = "vk51778446://vk.ru/blank.html"
 
+        private const val AUTH_ENDPOINT = "https://id.vk.ru/auth"
+        private const val TOKEN_ENDPOINT = "https://id.vk.ru/oauth2/auth"
         private const val API_VERSION = "5.199"
 
-        /** Вытаскивает access_token из query или fragment redirect-ссылки VK. */
-        fun parseAuthRedirect(url: String): String? {
+        /**
+         * OAuth2 + PKCE, как это делает сам VK Music: код авторизации,
+         * code_verifier/S256, затем обмен кода на access_token.
+         */
+        fun createAuthRequest(deviceId: String): VkAuthRequest {
+            val verifier = randomUrlSafe(64)
+            val challenge = codeChallenge(verifier)
+            val state = java.util.UUID.randomUUID().toString()
+            val url = Uri.parse(AUTH_ENDPOINT).buildUpon()
+                .appendQueryParameter("client_id", APP_ID)
+                .appendQueryParameter("scope", "audio,offline")
+                .appendQueryParameter("redirect_uri", REDIRECT_URI)
+                .appendQueryParameter("display", "mobile")
+                .appendQueryParameter("response_type", "code")
+                .appendQueryParameter("v", API_VERSION)
+                .appendQueryParameter("oauth_version", "2")
+                .appendQueryParameter("device_id", deviceId)
+                .appendQueryParameter("state", state)
+                .appendQueryParameter("code_challenge", challenge)
+                .appendQueryParameter("code_challenge_method", "s256")
+                .build()
+                .toString()
+            return VkAuthRequest(url = url, verifier = verifier, deviceId = deviceId, state = state)
+        }
+
+        fun parseRedirect(url: String): VkAuthRedirect {
             val fragment = url.substringAfter('#', "")
             val query = url.substringAfter('?', "").substringBefore('#')
-            val raw = Regex("""(?:^|&)access_token=([^&]+)""")
-                .find(fragment)
-                ?.groupValues?.getOrNull(1)
-                ?: Regex("""(?:^|&)access_token=([^&]+)""")
-                    .find(query)
+            fun param(name: String): String? =
+                Regex("""(?:^|&)$name=([^&]+)""")
+                    .find(fragment)
                     ?.groupValues?.getOrNull(1)
-            return raw?.takeIf { it.isNotBlank() }?.let { Uri.decode(it) }
+                    ?: Regex("""(?:^|&)$name=([^&]+)""")
+                        .find(query)
+                        ?.groupValues?.getOrNull(1)
+
+            return VkAuthRedirect(
+                code = param("code")?.let(Uri::decode)?.takeIf { it.isNotBlank() },
+                state = param("state")?.let(Uri::decode)?.takeIf { it.isNotBlank() },
+                error = (param("error_description") ?: param("error"))
+                    ?.let(Uri::decode)
+                    ?.takeIf { it.isNotBlank() },
+            )
+        }
+
+        /** Обмен кода авторизации на access_token. */
+        suspend fun exchangeCode(
+            code: String,
+            verifier: String,
+            deviceId: String,
+        ): String = withContext(Dispatchers.IO) {
+            val fields = listOf(
+                "grant_type" to "authorization_code",
+                "code" to code,
+                "code_verifier" to verifier,
+                "device_id" to deviceId,
+                "redirect_uri" to REDIRECT_URI,
+                "client_id" to APP_ID,
+                "https" to "1",
+                "v" to API_VERSION,
+                "lang" to "0",
+            )
+            val (status, body) = Http.postForm(TOKEN_ENDPOINT, fields, authHeaders())
+            val json = runCatching { JSONObject(body) }.getOrNull()
+            val token = json?.optString("access_token")?.takeIf { it.isNotBlank() }
+            if (token != null) return@withContext token
+            val error = json?.optString("error_description")?.takeIf { it.isNotBlank() }
+                ?: json?.optJSONObject("error")?.optString("error_msg")?.takeIf { it.isNotBlank() }
+                ?: json?.optString("error")?.takeIf { it.isNotBlank() }
+                ?: "VK HTTP $status"
+            throw IllegalStateException(error)
+        }
+
+        private fun authHeaders(): Map<String, String> = mapOf(
+            "User-Agent" to Http.BROWSER_USER_AGENT,
+            "Accept" to "application/json",
+        )
+
+        private fun randomUrlSafe(bytes: Int): String {
+            val data = ByteArray(bytes)
+            java.security.SecureRandom().nextBytes(data)
+            return android.util.Base64.encodeToString(
+                data,
+                android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING,
+            )
+        }
+
+        private fun codeChallenge(verifier: String): String {
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(verifier.toByteArray(Charsets.UTF_8))
+            return android.util.Base64.encodeToString(
+                digest,
+                android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING,
+            )
         }
 
         private val streamCache = ConcurrentHashMap<String, ResolvedVkStream>()

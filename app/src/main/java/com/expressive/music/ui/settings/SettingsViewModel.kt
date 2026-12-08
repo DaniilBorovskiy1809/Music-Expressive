@@ -453,6 +453,19 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun clearVkToken() = setVkToken("")
 
+    /**
+     * Готовит OAuth2+PKCE запрос VK, сохраняет verifier/state и отдаёт URL
+     * для открытия во внешнем браузере.
+     */
+    fun startVkAuth(onUrl: (String) -> Unit) {
+        viewModelScope.launch {
+            val deviceId = container.preferences.vkDeviceIdOnce()
+            val request = com.expressive.music.data.source.VkMusicSource.createAuthRequest(deviceId)
+            container.preferences.saveVkAuthPending(request.verifier, request.state)
+            onUrl(request.url)
+        }
+    }
+
     fun addLocalFolder(uri: Uri) {
         viewModelScope.launch {
             runCatching {

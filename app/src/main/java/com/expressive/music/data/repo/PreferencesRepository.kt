@@ -95,6 +95,9 @@ class PreferencesRepository(private val context: Context) {
     private val keyYandexToken = stringPreferencesKey("yandex_token")
     private val keyDeezerArl = stringPreferencesKey("deezer_arl")
     private val keyVkToken = stringPreferencesKey("vk_token")
+    private val keyVkDeviceId = stringPreferencesKey("vk_device_id")
+    private val keyVkPendingVerifier = stringPreferencesKey("vk_pending_verifier")
+    private val keyVkPendingState = stringPreferencesKey("vk_pending_state")
     private val keyLocalFolders = stringSetPreferencesKey("local_folders")
     private val keyThemeMode = stringPreferencesKey("theme_mode")
     private val keyAccentPalette = stringPreferencesKey("accent_palette")
@@ -432,6 +435,44 @@ class PreferencesRepository(private val context: Context) {
     suspend fun deezerArlOnce(): String? = deezerArl.first()
 
     suspend fun vkTokenOnce(): String? = vkToken.first()
+
+    /** Стабильный device_id для OAuth2-сессии VK. */
+    suspend fun vkDeviceIdOnce(): String {
+        val prefs = context.settingsStore.data.first()
+        val existing = prefs[keyVkDeviceId]?.trim()?.takeIf { it.isNotBlank() }
+        if (existing != null) return existing
+        val generated = java.util.UUID.randomUUID().toString()
+        runCatching {
+            context.settingsStore.edit { it[keyVkDeviceId] = generated }
+        }
+        return generated
+    }
+
+    suspend fun saveVkAuthPending(verifier: String, state: String) {
+        runCatching {
+            context.settingsStore.edit { prefs ->
+                prefs[keyVkPendingVerifier] = verifier
+                prefs[keyVkPendingState] = state
+            }
+        }
+    }
+
+    /** code_verifier и state незавершённого входа VK, если процесс не был убит. */
+    suspend fun vkAuthPendingOnce(): Pair<String, String>? {
+        val prefs = context.settingsStore.data.first()
+        val verifier = prefs[keyVkPendingVerifier]?.takeIf { it.isNotBlank() } ?: return null
+        val state = prefs[keyVkPendingState]?.takeIf { it.isNotBlank() } ?: return null
+        return verifier to state
+    }
+
+    suspend fun clearVkAuthPending() {
+        runCatching {
+            context.settingsStore.edit { prefs ->
+                prefs.remove(keyVkPendingVerifier)
+                prefs.remove(keyVkPendingState)
+            }
+        }
+    }
 
     suspend fun localFoldersOnce(): Set<String> = localFolders.first().toSet()
 
