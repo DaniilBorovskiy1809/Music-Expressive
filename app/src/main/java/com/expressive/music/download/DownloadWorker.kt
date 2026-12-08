@@ -16,8 +16,11 @@ import com.expressive.music.data.net.Http
 import com.expressive.music.data.source.NewPipeBridge
 import com.expressive.music.data.source.StreamQuality
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Request
@@ -39,11 +42,6 @@ class DownloadWorker(
 
     @Volatile
     private var activeCall: Call? = null
-
-    override fun onStopped() {
-        activeCall?.cancel()
-        super.onStopped()
-    }
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val app = applicationContext as? MusicApp ?: return@withContext Result.failure()
@@ -72,6 +70,13 @@ class DownloadWorker(
 
         downloads.updateStatus(trackId, DownloadEntity.STATUS_RUNNING, 0, null, System.currentTimeMillis())
         var target: Uri? = null
+        val callWatcher = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                activeCall?.cancel()
+            }
+        }
 
         try {
             if (inputData.getBoolean(KEY_IS_LOCAL, false)) {
@@ -208,6 +213,7 @@ class DownloadWorker(
             )
             if (runAttemptCount < 2) Result.retry() else Result.failure()
         } finally {
+            callWatcher.cancel()
             activeCall = null
         }
     }
