@@ -30,6 +30,7 @@ enum class LibraryTab(val title: String) {
 
 data class LibraryState(
     val loading: Boolean = true,
+    val refreshing: Boolean = false,
     val permissionNeeded: Boolean = false,
     val tab: LibraryTab = LibraryTab.TRACKS,
     val tracks: List<Track> = emptyList(),
@@ -105,6 +106,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 !container.localSource.hasPermission() && !container.localSource.hasFolders()
             _state.value = _state.value.copy(
                 loading = _state.value.tracks.isEmpty() && _state.value.albums.isEmpty(),
+                refreshing = true,
                 error = null,
             )
             val result = runCatching {
@@ -122,6 +124,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 onSuccess = { fresh ->
                     _state.value = _state.value.copy(
                         loading = false,
+                        refreshing = false,
                         permissionNeeded = missingPermission && fresh.tracks.isEmpty(),
                         tracks = fresh.tracks,
                         albums = fresh.albums,
@@ -132,12 +135,19 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 onFailure = { error ->
                     _state.value = _state.value.copy(
                         loading = false,
+                        refreshing = false,
                         permissionNeeded = missingPermission,
                         error = error.message ?: "Ошибка загрузки библиотеки",
                     )
                 },
             )
         }
+    }
+
+    /** Свайп-обновление: библиотека + удалённые плейлисты Яндекса. */
+    fun pullRefresh() {
+        refresh()
+        if (isYandexConnected()) refreshYandexPlaylists()
     }
 
     fun play(tracks: List<Track>, index: Int = 0, shuffle: Boolean = false) {

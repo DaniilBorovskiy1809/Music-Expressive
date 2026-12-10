@@ -50,6 +50,7 @@ import com.expressive.music.data.model.Track
 import com.expressive.music.ui.LocalApp
 import com.expressive.music.ui.components.Artwork
 import com.expressive.music.ui.components.EmptyState
+import com.expressive.music.ui.components.ExpressivePullToRefresh
 import com.expressive.music.ui.components.PlaylistPickerDialog
 import com.expressive.music.ui.components.TrackActionsMenu
 import com.expressive.music.ui.components.TrackRow
@@ -76,7 +77,12 @@ fun AlbumScreen(
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     var pickedTrack by remember { mutableStateOf<Track?>(null) }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    ExpressivePullToRefresh(
+        isRefreshing = state.refreshing,
+        onRefresh = { viewModel.load(albumKey, refresh = true) },
+        modifier = modifier.fillMaxSize(),
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -150,6 +156,7 @@ fun AlbumScreen(
                     },
                 )
             }
+        }
         }
     }
 

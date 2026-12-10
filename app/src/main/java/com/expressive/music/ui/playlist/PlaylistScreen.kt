@@ -52,6 +52,7 @@ import com.expressive.music.ui.LocalApp
 import com.expressive.music.ui.components.Artwork
 import com.expressive.music.ui.components.ConfirmDialog
 import com.expressive.music.ui.components.EmptyState
+import com.expressive.music.ui.components.ExpressivePullToRefresh
 import com.expressive.music.ui.components.TrackActionsMenu
 import com.expressive.music.ui.components.TrackRow
 import com.expressive.music.ui.theme.ExpressiveCorners
@@ -74,7 +75,12 @@ fun PlaylistScreen(
     var showDelete by remember { mutableStateOf(false) }
     var showRename by remember { mutableStateOf(false) }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    ExpressivePullToRefresh(
+        isRefreshing = state.refreshing,
+        onRefresh = viewModel::refresh,
+        modifier = modifier.fillMaxSize(),
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -228,6 +234,7 @@ fun PlaylistScreen(
                     }
                 }
             }
+        }
         }
     }
 

@@ -70,6 +70,7 @@ import com.expressive.music.ui.components.Chip
 import com.expressive.music.ui.components.ConnectedButtonGroup
 import com.expressive.music.ui.components.ConnectedGroupItem
 import com.expressive.music.ui.components.EmptyState
+import com.expressive.music.ui.components.ExpressivePullToRefresh
 import com.expressive.music.ui.components.SectionHeader
 import com.expressive.music.ui.components.WavyProgressIndicator
 import com.expressive.music.ui.theme.ExpressiveCorners
@@ -94,10 +95,15 @@ fun HomeScreen(
         return
     }
 
-    LazyColumn(
+    ExpressivePullToRefresh(
+        isRefreshing = state.loading,
+        onRefresh = viewModel::refresh,
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 28.dp),
     ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 28.dp),
+        ) {
         // Editorial top header + M3 Expressive pill toggle
         item {
             val offlineBg by animateColorAsState(
@@ -330,6 +336,7 @@ fun HomeScreen(
                     subtitle = "Нажмите на кнопку выше или найдите любимых артистов во вкладке «Поиск».",
                 )
             }
+        }
         }
     }
 }

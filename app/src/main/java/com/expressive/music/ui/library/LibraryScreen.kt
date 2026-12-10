@@ -77,6 +77,7 @@ import com.expressive.music.ui.components.ConfirmDialog
 import com.expressive.music.ui.components.ConnectedButtonGroup
 import com.expressive.music.ui.components.ConnectedGroupItem
 import com.expressive.music.ui.components.EmptyState
+import com.expressive.music.ui.components.ExpressivePullToRefresh
 import com.expressive.music.ui.components.PlaylistCard
 import com.expressive.music.ui.components.PlaylistPickerDialog
 import com.expressive.music.ui.components.SectionHeader
@@ -144,7 +145,12 @@ fun LibraryScreen(
         LibraryTab.entries.map { ConnectedGroupItem(id = it.name, label = it.title) }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    ExpressivePullToRefresh(
+        isRefreshing = state.refreshing,
+        onRefresh = viewModel::pullRefresh,
+        modifier = modifier.fillMaxSize(),
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
         // Editorial header + отправка локальных/скачанных файлов
         Row(
             modifier = Modifier
@@ -536,6 +542,7 @@ fun LibraryScreen(
                     }
                 }
             }
+        }
         }
     }
 

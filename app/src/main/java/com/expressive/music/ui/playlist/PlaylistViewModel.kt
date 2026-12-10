@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 
 data class PlaylistUiState(
     val loading: Boolean = true,
+    val refreshing: Boolean = false,
     val name: String = "",
     val tracks: List<Track> = emptyList(),
     val artworkUri: String? = null,
@@ -39,8 +40,23 @@ class PlaylistViewModel(application: Application) : AndroidViewModel(application
         }
         viewModelScope.launch {
             container.library.playlistTracks(id).collect { tracks ->
-                _state.value = _state.value.copy(loading = false, tracks = tracks)
+                _state.value = _state.value.copy(loading = false, refreshing = false, tracks = tracks)
             }
+        }
+    }
+
+    /** Свайп-обновление: перечитывает метаданные и ждёт свежий поток треков. */
+    fun refresh() {
+        val id = playlistId
+        if (id <= 0L || _state.value.refreshing) return
+        viewModelScope.launch {
+            _state.value = _state.value.copy(refreshing = true)
+            val playlist = runCatching { container.library.playlistOnce(id) }.getOrNull()
+            _state.value = _state.value.copy(
+                name = playlist?.name ?: _state.value.name,
+                artworkUri = playlist?.artworkUri ?: _state.value.artworkUri,
+                refreshing = false,
+            )
         }
     }
 

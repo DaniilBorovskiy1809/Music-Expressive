@@ -93,6 +93,7 @@ import com.expressive.music.ui.components.ConnectedButtonGroup
 import com.expressive.music.ui.components.ConnectedGroupItem
 import com.expressive.music.ui.components.DividerThin
 import com.expressive.music.ui.components.EmptyState
+import com.expressive.music.ui.components.ExpressivePullToRefresh
 import com.expressive.music.ui.components.WavyProgressIndicator
 import com.expressive.music.ui.theme.ExpressiveCorners
 import com.expressive.music.ui.theme.HeroCookieShape
@@ -158,11 +159,16 @@ fun SettingsScreen(
     fun matchesSection(vararg keywords: String): Boolean =
         normalizedQuery.isBlank() || keywords.any { it.lowercase().contains(normalizedQuery) }
 
-    LazyColumn(
+    ExpressivePullToRefresh(
+        isRefreshing = state.refreshing,
+        onRefresh = viewModel::refresh,
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
         // Editorial header + isolated cookie profile emblem
         item {
             Row(
@@ -1291,6 +1297,7 @@ fun SettingsScreen(
                     }
                 }
             }
+        }
         }
     }
 

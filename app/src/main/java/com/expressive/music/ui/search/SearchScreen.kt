@@ -23,6 +23,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Download
@@ -54,8 +56,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -71,6 +75,7 @@ import com.expressive.music.ui.components.ConnectedButtonGroup
 import com.expressive.music.ui.components.ConnectedGroupItem
 import com.expressive.music.ui.components.DownloadIconButton
 import com.expressive.music.ui.components.EmptyState
+import com.expressive.music.ui.components.ExpressivePullToRefresh
 import com.expressive.music.ui.components.PlaylistPickerDialog
 import com.expressive.music.ui.components.SectionHeader
 import com.expressive.music.ui.components.TrackActionsMenu
@@ -97,6 +102,7 @@ fun SearchScreen(
     val diagnostics by viewModel.diagnostics.collectAsStateWithLifecycle()
     val container = LocalApp.current
     val scope = rememberCoroutineScope()
+    val keyboard = LocalSoftwareKeyboardController.current
     val playerState by (container?.player?.state ?: flowOf(com.expressive.music.playback.PlayerUiState()))
         .collectAsStateWithLifecycle(initialValue = com.expressive.music.playback.PlayerUiState())
     val downloadRows by remember(container) {
@@ -117,11 +123,17 @@ fun SearchScreen(
         viewModel.sources()
             .filterNot { it.id in disabledSources }
             .forEach { source ->
-                add(ConnectedGroupItem(id = source.id, label = source.title))
+                val label = if (source.id.startsWith("eclipse:")) "Eclipse · ${source.title}" else source.title
+                add(ConnectedGroupItem(id = source.id, label = label))
             }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    ExpressivePullToRefresh(
+        isRefreshing = state.loading,
+        onRefresh = viewModel::refresh,
+        modifier = modifier.fillMaxSize(),
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
         // Editorial screen header + журнал поиска для диагностики источников.
         Row(
             modifier = Modifier
@@ -207,11 +219,18 @@ fun SearchScreen(
                 )
             },
             leadingIcon = {
-                Icon(
-                    imageVector = Icons.Default.Search,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                )
+                IconButton(
+                    onClick = {
+                        keyboard?.hide()
+                        viewModel.submitSearch()
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = "Найти",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
             },
             trailingIcon = {
                 if (state.query.isNotEmpty()) {
@@ -226,6 +245,13 @@ fun SearchScreen(
             },
             singleLine = true,
             shape = CircleShape,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(
+                onSearch = {
+                    keyboard?.hide()
+                    viewModel.submitSearch()
+                },
+            ),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = Color.Transparent,
                 unfocusedBorderColor = Color.Transparent,
@@ -464,6 +490,7 @@ fun SearchScreen(
                     }
                 }
             }
+        }
         }
     }
 

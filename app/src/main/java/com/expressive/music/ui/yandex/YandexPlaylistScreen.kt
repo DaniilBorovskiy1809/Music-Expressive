@@ -41,6 +41,7 @@ import com.expressive.music.data.source.YandexRemotePlaylist
 import com.expressive.music.playback.PlayerUiState
 import com.expressive.music.ui.LocalApp
 import com.expressive.music.ui.components.EmptyState
+import com.expressive.music.ui.components.ExpressivePullToRefresh
 import com.expressive.music.ui.components.TrackActionsMenu
 import com.expressive.music.ui.components.TrackRow
 import kotlinx.coroutines.Dispatchers
@@ -71,7 +72,7 @@ fun YandexPlaylistScreen(
     val isLiked = kind < 0
 
     LaunchedEffect(uid, kind, refreshToken) {
-        loading = true
+        loading = tracks.isEmpty()
         error = null
         val result = runCatching {
             withContext(Dispatchers.IO) {
@@ -84,7 +85,12 @@ fun YandexPlaylistScreen(
         loading = false
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    ExpressivePullToRefresh(
+        isRefreshing = loading,
+        onRefresh = { refreshToken++ },
+        modifier = modifier.fillMaxSize(),
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -181,6 +187,7 @@ fun YandexPlaylistScreen(
                     )
                 }
             }
+        }
         }
     }
 }

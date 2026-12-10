@@ -50,10 +50,10 @@ class ArtistViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun load(artistName: String) {
+    fun load(artistName: String, refresh: Boolean = false) {
         val cleanName = artistName.trim()
         if (cleanName.isBlank()) return
-        if (_state.value.artistName == cleanName && !_state.value.loadingLibrary) return
+        if (!refresh && _state.value.artistName == cleanName && !_state.value.loadingLibrary) return
 
         viewModelScope.launch {
             val offline = container.preferences.isOfflineMode()
@@ -137,6 +137,10 @@ class ArtistViewModel(application: Application) : AndroidViewModel(application) 
                     ?: mergedAlbums.firstNotNullOfOrNull { it.artworkUri },
             )
         }
+    }
+
+    fun refresh(artistName: String) {
+        load(artistName, refresh = true)
     }
 
     fun playAll(tracks: List<Track>, index: Int = 0, shuffle: Boolean = false) {

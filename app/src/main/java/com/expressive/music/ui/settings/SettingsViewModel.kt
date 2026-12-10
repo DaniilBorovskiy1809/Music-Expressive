@@ -55,6 +55,7 @@ data class SettingsUiState(
     val eclipsePlugins: List<EclipsePluginConfig> = emptyList(),
     val eclipsePluginBusy: Boolean = false,
     val eclipsePluginError: String? = null,
+    val refreshing: Boolean = false,
     val downloadFolder: String = "Expressive",
     val sleepFade: Boolean = true,
     val sleepShake: Boolean = false,
@@ -693,6 +694,24 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun dismissStatusMessage() {
         _state.value = _state.value.copy(statusMessage = null)
+    }
+
+    /** Свайп-обновление настроек: размер кэша и статус аккаунта Яндекса. */
+    fun refresh() {
+        if (_state.value.refreshing) return
+        viewModelScope.launch {
+            _state.value = _state.value.copy(refreshing = true)
+            val bytes = withContext(Dispatchers.IO) {
+                val app = getApplication<Application>()
+                dirSize(File(app.cacheDir, "updates")) +
+                    dirSize(File(app.cacheDir, "image_cache")) +
+                    dirSize(File(app.cacheDir, "local_art")) +
+                    dirSize(File(app.filesDir, "lyrics"))
+            }
+            val token = _state.value.yandexToken
+            if (token.isNotBlank()) refreshYandexStatus(token)
+            _state.value = _state.value.copy(refreshing = false, cacheSizeBytes = bytes)
+        }
     }
 
     private fun refreshCacheSize() {

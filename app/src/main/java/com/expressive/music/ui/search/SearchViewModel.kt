@@ -16,7 +16,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -53,6 +52,7 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
     val diagnostics: StateFlow<List<SearchDiagnostics.Entry>> = SearchDiagnostics.entries
 
     private var searchJob: Job? = null
+    private var defaultSourceApplied = false
 
     init {
         viewModelScope.launch {
@@ -65,27 +65,61 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
             container.pendingExternalUrl.filterNotNull().collect { url ->
                 container.pendingExternalUrl.value = null
                 onQueryChange(url)
+                submitSearch()
+            }
+        }
+        // Источник по умолчанию применяется один раз при открытии поиска.
+        viewModelScope.launch {
+            container.preferences.defaultSearchSource.collect { sourceId ->
+                if (defaultSourceApplied) return@collect
+                defaultSourceApplied = true
+                if (_state.value.query.isNotBlank() || _state.value.sourceFilter != null) return@collect
+                val normalized = normalizeSourceFilter(sourceId)
+                if (normalized != null) {
+                    _state.value = _state.value.copy(sourceFilter = normalized)
+                }
             }
         }
     }
 
+    /** Обновляет только текст. Поиск запускается по Enter / кнопке поиска. */
     fun onQueryChange(query: String) {
-        _state.value = _state.value.copy(query = query, error = null)
         searchJob?.cancel()
-        searchJob = viewModelScope.launch {
-            delay(if (looksLikeUrl(query)) 700 else 350)
-            if (query.trim().length < 2 && !looksLikeUrl(query)) {
-                _state.value = _state.value.copy(
-                    groups = emptyList(),
-                    albums = emptyList(),
-                    artists = emptyList(),
-                    loading = false,
-                    isUrlMode = false,
-                )
-                return@launch
-            }
-            performSearch(query.trim())
+        val blank = query.isBlank()
+        _state.value = _state.value.copy(
+            query = query,
+            error = null,
+            loading = false,
+            isUrlMode = looksLikeUrl(query),
+            groups = if (blank) emptyList() else _state.value.groups,
+            albums = if (blank) emptyList() else _state.value.albums,
+            artists = if (blank) emptyList() else _state.value.artists,
+        )
+    }
+
+    /** Запускает поиск. Вызывается по Enter, из истории и при обновлении свайпом. */
+    fun submitSearch() {
+        val query = _state.value.query.trim()
+        searchJob?.cancel()
+        if (query.isBlank()) {
+            _state.value = _state.value.copy(
+                groups = emptyList(),
+                albums = emptyList(),
+                artists = emptyList(),
+                loading = false,
+                error = null,
+            )
+            return
         }
+        if (query.length < 2 && !looksLikeUrl(query)) {
+            _state.value = _state.value.copy(loading = false)
+            return
+        }
+        searchJob = viewModelScope.launch { performSearch(query) }
+    }
+
+    fun refresh() {
+        if (_state.value.query.trim().isNotBlank()) submitSearch()
     }
 
     fun setSourceFilter(sourceId: String?) {
@@ -99,8 +133,13 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
 
     fun useHistoryItem(query: String) {
         _state.value = _state.value.copy(query = query)
-        searchJob?.cancel()
-        searchJob = viewModelScope.launch { performSearch(query.trim()) }
+        submitSearch()
+    }
+
+    private fun normalizeSourceFilter(sourceId: String?): String? {
+        if (sourceId.isNullOrBlank() || sourceId == "all") return null
+        if (sourceId == "video") return sourceId
+        return sourceId.takeIf { id -> container.registry.enabled.any { it.id == id } }
     }
 
     fun clearHistory() {
@@ -117,7 +156,15 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { container.history.push(query) }
 
         val offline = container.preferences.isOfflineMode()
-        val filter = if (offline) "local" else _state.value.sourceFilter
+        val filter = if (offline) {
+            "local"
+        } else {
+            normalizeSourceFilter(_state.value.sourceFilter).also { normalized ->
+                if (normalized != _state.value.sourceFilter) {
+                    _state.value = _state.value.copy(sourceFilter = normalized)
+                }
+            }
+        }
         val urlMode = !offline && looksLikeUrl(query)
         val videoMode = !offline && !urlMode && filter == "video"
         SearchDiagnostics.clear()

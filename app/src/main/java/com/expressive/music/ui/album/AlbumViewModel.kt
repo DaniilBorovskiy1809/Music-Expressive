@@ -15,6 +15,7 @@ import kotlinx.coroutines.withContext
 
 data class AlbumUiState(
     val loading: Boolean = true,
+    val refreshing: Boolean = false,
     val album: Album? = null,
     val tracks: List<Track> = emptyList(),
     val error: String? = null,
@@ -27,9 +28,13 @@ class AlbumViewModel(application: Application) : AndroidViewModel(application) {
     private val _state = MutableStateFlow(AlbumUiState())
     val state: StateFlow<AlbumUiState> = _state.asStateFlow()
 
-    fun load(albumKey: String) {
+    fun load(albumKey: String, refresh: Boolean = false) {
         viewModelScope.launch {
-            _state.value = AlbumUiState(loading = true)
+            _state.value = _state.value.copy(
+                loading = !refresh && _state.value.album == null,
+                refreshing = refresh,
+                error = null,
+            )
             val result = runCatching {
                 withContext(Dispatchers.IO) {
                     // Локальные ключи (файлы устройства и синтетические альбомы)
@@ -78,10 +83,19 @@ class AlbumViewModel(application: Application) : AndroidViewModel(application) {
             }
             result.fold(
                 onSuccess = { (album, tracks) ->
-                    _state.value = AlbumUiState(loading = false, album = album, tracks = tracks)
+                    _state.value = AlbumUiState(
+                        loading = false,
+                        refreshing = false,
+                        album = album,
+                        tracks = tracks,
+                    )
                 },
                 onFailure = { error ->
-                    _state.value = AlbumUiState(loading = false, error = error.message)
+                    _state.value = _state.value.copy(
+                        loading = false,
+                        refreshing = false,
+                        error = error.message,
+                    )
                 },
             )
         }

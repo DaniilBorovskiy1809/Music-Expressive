@@ -62,6 +62,7 @@ import com.expressive.music.ui.LocalApp
 import com.expressive.music.ui.components.DownloadIconButton
 import com.expressive.music.ui.components.Artwork
 import com.expressive.music.ui.components.EmptyState
+import com.expressive.music.ui.components.ExpressivePullToRefresh
 import com.expressive.music.ui.components.PlaylistPickerDialog
 import com.expressive.music.ui.components.SectionHeader
 import com.expressive.music.ui.components.TrackActionsMenu
@@ -95,7 +96,12 @@ fun ArtistScreen(
         label = "artistGlow",
     )
 
-    Column(modifier = modifier.fillMaxSize()) {
+    ExpressivePullToRefresh(
+        isRefreshing = state.loadingLibrary || state.loadingOnline,
+        onRefresh = { viewModel.refresh(state.artistName.ifBlank { artistName }) },
+        modifier = modifier.fillMaxSize(),
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -244,6 +250,7 @@ fun ArtistScreen(
                     }
                 }
             }
+        }
         }
     }
 
