@@ -75,12 +75,13 @@ import kotlinx.coroutines.flow.flowOf
 @Composable
 fun ArtistScreen(
     artistName: String,
+    artistKey: String = "",
     onBack: () -> Unit,
     onAlbumClick: (Album) -> Unit,
     modifier: Modifier = Modifier,
     viewModel: ArtistViewModel = viewModel(),
 ) {
-    LaunchedEffect(artistName) { viewModel.load(artistName) }
+    LaunchedEffect(artistName, artistKey) { viewModel.load(artistName, artistKey) }
 
     val state by viewModel.state.collectAsStateWithLifecycle()
     val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle(initialValue = emptySet())
@@ -98,7 +99,7 @@ fun ArtistScreen(
 
     ExpressivePullToRefresh(
         isRefreshing = state.loadingLibrary || state.loadingOnline,
-        onRefresh = { viewModel.refresh(state.artistName.ifBlank { artistName }) },
+        onRefresh = { viewModel.refresh(state.artistName.ifBlank { artistName }, artistKey) },
         modifier = modifier.fillMaxSize(),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {

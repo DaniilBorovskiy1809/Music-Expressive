@@ -4,6 +4,7 @@ import android.net.Uri
 import com.expressive.music.data.model.Album
 import com.expressive.music.data.model.Artist
 import com.expressive.music.data.model.Track
+import com.expressive.music.data.model.TrackKeys
 import com.expressive.music.data.net.Http
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
@@ -72,6 +73,24 @@ data class EclipseResolvedStream(
  * `/album/{id}`, `/artist/{id}`, `/playlist/{id}`, `/resolve-isrc`).
  */
 object EclipsePluginProtocol {
+
+    private val artworkKeys = setOf(
+        "artwork", "artworkurl", "cover", "coverurl", "coverart", "coverarturl",
+        "thumbnail", "thumbnailurl", "image", "imageurl", "poster", "posterurl",
+        "picture", "pictureurl", "photo", "icon", "img", "thumb", "albumart",
+        "albumarturl",
+    )
+
+    private val artworkContainers = setOf(
+        "album", "release", "artist", "meta", "metadata", "attributes",
+        "images", "image", "artwork", "cover", "thumbnail", "thumbnails",
+        "picture", "pictures", "poster", "visuals",
+    )
+
+    private val artworkUrlKeys = setOf(
+        "url", "src", "href", "link", "large", "medium", "small", "original",
+        "full", "file", "path", "image", "imageurl", "artworkurl", "coverurl",
+    )
 
     fun deriveBaseUrl(manifestUrl: String): String {
         val parsed = manifestUrl.trim().toHttpUrlOrNull()
@@ -155,7 +174,18 @@ object EclipsePluginProtocol {
         val name = obj.str("name")?.trim()?.takeIf { it.isNotBlank() } ?: safeId
         val version = obj.str("version")?.trim()?.takeIf { it.isNotBlank() } ?: "1.0.0"
         val description = obj.str("description")?.trim()?.takeIf { it.isNotBlank() }
+        val baseUrl = deriveBaseUrl(manifestUrl)
         val icon = (obj.str("icon") ?: obj.str("logo"))?.trim()?.takeIf { it.isNotBlank() }
+            ?.let { raw ->
+                if (raw.startsWith("http://", ignoreCase = true) ||
+                    raw.startsWith("https://", ignoreCase = true) ||
+                    raw.startsWith("//")
+                ) {
+                    if (raw.startsWith("//")) "https:$raw" else raw
+                } else {
+                    baseUrl.toHttpUrlOrNull()?.resolve(raw)?.toString() ?: raw
+                }
+            }
 
         val resources = obj.arr("resources").mapNotNull { el ->
             when (el) {
@@ -185,7 +215,7 @@ object EclipsePluginProtocol {
             description = description,
             icon = icon,
             manifestUrl = manifestUrl,
-            baseUrl = deriveBaseUrl(manifestUrl),
+            baseUrl = baseUrl,
             resources = resources,
             types = types,
             settingsSchema = schema,
@@ -278,10 +308,34 @@ object EclipsePluginProtocol {
             }
         }
 
+        val uniqueTracks = tracks.distinctBy { it.id }.take(limit)
+        val uniqueAlbums = albums.distinctBy { it.key }.take(limit)
+        val uniqueArtists = artists.distinctBy { it.name.lowercase() }.take(limit)
+
+        // Некоторые плагины отдают обложку только на треках, хотя сам альбом/
+        // исполнитель в выдаче есть отдельным объектом. Подтягиваем её, чтобы
+        // карточки не оставались пустыми.
+        val enrichedAlbums = uniqueAlbums.map { album ->
+            if (album.artworkUri != null) return@map album
+            val cover = uniqueTracks.firstOrNull { track ->
+                TrackKeys.normalize(track.album.orEmpty()) == TrackKeys.normalize(album.title) &&
+                    (track.artist.isBlank() || album.artist.isBlank() ||
+                        TrackKeys.normalize(track.artist) == TrackKeys.normalize(album.artist))
+            }?.artworkUri
+            if (cover == null) album else album.copy(artworkUri = cover)
+        }
+        val enrichedArtists = uniqueArtists.map { artist ->
+            if (artist.artworkUri != null) return@map artist
+            val cover = uniqueTracks.firstOrNull { track ->
+                TrackKeys.normalize(track.artist) == TrackKeys.normalize(artist.name)
+            }?.artworkUri
+            if (cover == null) artist else artist.copy(artworkUri = cover)
+        }
+
         return EclipseSearchBundle(
-            tracks = tracks.distinctBy { it.id }.take(limit),
-            albums = albums.distinctBy { it.key }.take(limit),
-            artists = artists.distinctBy { it.name.lowercase() }.take(limit),
+            tracks = uniqueTracks,
+            albums = enrichedAlbums,
+            artists = enrichedArtists,
             notice = notice,
         )
     }
@@ -309,7 +363,7 @@ object EclipsePluginProtocol {
         val obj = root as? JsonObject
         val albumTitle = obj?.let { it.str("name") ?: it.str("title") }
         val albumArtist = obj?.let { extractArtist(it) }
-        val albumArtwork = obj?.let { extractArtwork(it) }
+        val albumArtwork = obj?.let { extractArtwork(it, plugin) }
         val items = when {
             root is JsonArray -> root.filterIsInstance<JsonObject>()
             obj != null -> {
@@ -345,6 +399,13 @@ object EclipsePluginProtocol {
         val albums = obj.arr("albums")
             .filterIsInstance<JsonObject>()
             .mapNotNull { parseAlbumItem(it, plugin) }
+            .map { album ->
+                if (album.artworkUri != null) return@map album
+                val cover = tracks.firstOrNull { track ->
+                    TrackKeys.normalize(track.album.orEmpty()) == TrackKeys.normalize(album.title)
+                }?.artworkUri
+                if (cover == null) album else album.copy(artworkUri = cover)
+            }
         return tracks to albums
     }
 
@@ -412,6 +473,48 @@ object EclipsePluginProtocol {
         )
     }
 
+    fun parseStreamOptions(rawJson: String): List<EclipseResolvedStream> {
+        val root = Http.json.parseToJsonElement(rawJson) as? JsonObject ?: return emptyList()
+        val notice = parseNotice(root["notice"])
+        val directUrl = (root.str("url") ?: root.str("streamUrl"))
+            ?.trim()?.takeIf { it.isNotBlank() }
+        if (directUrl != null) {
+            return listOf(
+                EclipseResolvedStream(
+                    url = directUrl,
+                    codec = root.str("codec")?.uppercase(),
+                    bitrateKbps = root.int("bitrate")?.let { if (it > 10_000) it / 1000 else it },
+                    sampleRateHz = root.int("sampleRate") ?: root.int("sample_rate"),
+                    bitDepth = root.int("bitDepth") ?: root.int("bit_depth"),
+                    encrypted = root.bool("encrypted") == true,
+                    headers = extractHeaders(root["headers"]) + extractProxyHeaders(root["behaviorHints"]),
+                    note = notice,
+                ),
+            )
+        }
+        return root.arr("streams").filterIsInstance<JsonObject>().mapNotNull { stream ->
+            val url = (stream.str("url") ?: stream.str("streamUrl"))
+                ?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val desc = listOfNotNull(
+                stream.str("title"),
+                stream.str("description"),
+                notice,
+            ).filter { it.isNotBlank() }.distinct().joinToString(" · ").ifBlank { null }
+            EclipseResolvedStream(
+                url = url,
+                codec = stream.str("codec")?.uppercase() ?: inferCodecFromText(
+                    "${stream.str("title").orEmpty()} ${stream.str("description").orEmpty()} $url",
+                ),
+                bitrateKbps = stream.int("bitrate")?.let { if (it > 10_000) it / 1000 else it },
+                sampleRateHz = stream.int("sampleRate") ?: stream.int("sample_rate"),
+                bitDepth = stream.int("bitDepth") ?: stream.int("bit_depth"),
+                encrypted = stream.bool("encrypted") == true,
+                headers = extractHeaders(stream["headers"]) + extractProxyHeaders(stream["behaviorHints"]),
+                note = desc,
+            )
+        }
+    }
+
     private fun parseTrackItem(
         item: JsonObject,
         plugin: EclipsePluginConfig,
@@ -432,7 +535,11 @@ object EclipsePluginProtocol {
         val albumId = (item.str("albumId") ?: item.str("album_id") ?: albumObj?.str("id"))
             ?.trim()?.takeIf { it.isNotBlank() }
         val albumKey = albumId?.let { "${plugin.sourceId}|$it" } ?: fallbackAlbumKey
-        val artwork = extractArtwork(item) ?: fallbackArtwork
+        val artwork = extractArtwork(item, plugin) ?: fallbackArtwork
+        val artistId = extractArtistId(item)
+        val isVideo = item.bool("isVideo") == true || item.bool("video") == true ||
+            item.str("type")?.equals("video", ignoreCase = true) == true ||
+            item.str("mediaType")?.equals("video", ignoreCase = true) == true
         val durationMs = item.long("durationMs")
             ?: item.long("duration_ms")
             ?: item.long("duration")?.let { d -> if (d in 1..99_999) d * 1000L else d }
@@ -457,6 +564,8 @@ object EclipsePluginProtocol {
             playbackUri = playbackUri,
             sourceId = plugin.sourceId,
             sourceName = plugin.name,
+            isVideo = isVideo,
+            artistId = artistId,
             trackNumber = item.int("trackNumber") ?: item.int("track_number"),
             year = item.str("year") ?: item.str("releaseDate")?.take(4),
         )
@@ -471,7 +580,7 @@ object EclipsePluginProtocol {
             key = "${plugin.sourceId}|$rawId",
             title = title,
             artist = extractArtist(item).ifBlank { plugin.name },
-            artworkUri = extractArtwork(item),
+            artworkUri = extractArtwork(item, plugin),
             trackCount = item.int("trackCount") ?: item.int("track_count") ?: 0,
             year = (item.int("year") ?: item.str("releaseDate")?.take(4)?.toIntOrNull()),
             sourceId = plugin.sourceId,
@@ -485,9 +594,11 @@ object EclipsePluginProtocol {
         return Artist(
             name = name,
             trackCount = item.int("trackCount") ?: 0,
-            artworkUri = extractArtwork(item),
+            artworkUri = extractArtwork(item, plugin),
             sourceId = plugin.sourceId,
             sourceName = plugin.name,
+            id = (item.str("id") ?: item.str("artistId") ?: item.str("artist_id"))
+                ?.trim()?.takeIf { it.isNotBlank() },
         )
     }
 
@@ -535,12 +646,89 @@ object EclipsePluginProtocol {
         return item.str("artistName")?.trim().orEmpty()
     }
 
-    private fun extractArtwork(item: JsonObject): String? {
-        val keys = listOf("artwork", "artworkUrl", "cover", "coverUrl", "thumbnail", "image", "poster")
-        for (key in keys) {
-            item.str(key)?.trim()?.takeIf { it.isNotBlank() }?.let { return it }
+    private fun extractArtistId(item: JsonObject): String? {
+        (item["artist"] as? JsonObject)?.let { artist ->
+            (artist.str("id") ?: artist.long("id")?.toString())
+                ?.trim()?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        (item.str("artistId") ?: item.str("artist_id") ?: item.long("artistId")?.toString())
+            ?.trim()?.takeIf { it.isNotBlank() }?.let { return it }
+        val artists = item.arr("artists").filterIsInstance<JsonObject>()
+        return artists.firstOrNull()
+            ?.let { it.str("id") ?: it.long("id")?.toString() }
+            ?.trim()?.takeIf { it.isNotBlank() }
+    }
+
+    private fun normalizedArtworkKey(value: String): String =
+        value.lowercase().filter { it.isLetterOrDigit() }
+
+    private fun extractArtwork(
+        item: JsonObject,
+        plugin: EclipsePluginConfig? = null,
+        depth: Int = 0,
+    ): String? {
+        if (depth > 3) return null
+
+        for ((key, value) in item.entries) {
+            if (normalizedArtworkKey(key) !in artworkKeys) continue
+            artworkValue(value, plugin, depth + 1)?.let { return it }
+        }
+
+        for ((key, value) in item.entries) {
+            if (normalizedArtworkKey(key) !in artworkContainers) continue
+            val found = when (value) {
+                is JsonObject -> extractArtwork(value, plugin, depth + 1)
+                is JsonArray -> value.filterIsInstance<JsonObject>()
+                    .firstNotNullOfOrNull { extractArtwork(it, plugin, depth + 1) }
+                else -> null
+            }
+            if (found != null) return found
         }
         return null
+    }
+
+    private fun artworkValue(
+        element: JsonElement,
+        plugin: EclipsePluginConfig?,
+        depth: Int,
+    ): String? = when (element) {
+        is JsonPrimitive -> element.contentOrNull
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?.let { resolveArtworkUrl(it, plugin) }
+        is JsonObject -> {
+            element.entries.firstOrNull { normalizedArtworkKey(it.key) in artworkUrlKeys }
+                ?.value
+                ?.let { artworkValue(it, plugin, depth + 1) }
+                ?: element.entries.firstOrNull { normalizedArtworkKey(it.key) in artworkKeys }
+                    ?.value
+                    ?.let { artworkValue(it, plugin, depth + 1) }
+                ?: element.entries.firstOrNull { normalizedArtworkKey(it.key) in artworkContainers }
+                    ?.value
+                    ?.let { artworkValue(it, plugin, depth + 1) }
+        }
+        is JsonArray -> element.mapNotNull { artworkValue(it, plugin, depth + 1) }.lastOrNull()
+        else -> null
+    }
+
+    private fun resolveArtworkUrl(raw: String, plugin: EclipsePluginConfig?): String {
+        val value = raw.trim()
+        if (value.startsWith("http://", ignoreCase = true) ||
+            value.startsWith("https://", ignoreCase = true)
+        ) {
+            return value
+        }
+        if (value.startsWith("//")) return "https:$value"
+        if (value.startsWith("data:", ignoreCase = true) ||
+            value.startsWith("content:", ignoreCase = true) ||
+            value.startsWith("file:", ignoreCase = true) ||
+            value.startsWith("android.resource:", ignoreCase = true)
+        ) {
+            return value
+        }
+        val base = plugin?.baseUrl?.toHttpUrlOrNull()
+            ?: plugin?.manifestUrl?.toHttpUrlOrNull()
+        return base?.resolve(value)?.toString() ?: value
     }
 
     private fun extractHeaders(el: JsonElement?): Map<String, String> {

@@ -24,6 +24,8 @@ data class Track(
     val isLive: Boolean = false,
     /** Трек является видеозаписью: в окне плеера показываем видео, а не обложку. */
     val isVideo: Boolean = false,
+    /** ID исполнителя внутри источника, если источник его отдал. */
+    val artistId: String? = null,
     /** Полная версия недоступна без подписки источника (например, SoundCloud Go+). */
     val isPreview: Boolean = false,
 ) {
@@ -61,6 +63,27 @@ data class Artist(
     val artworkUri: String? = null,
     val sourceId: String = "",
     val sourceName: String = "",
+    /** Идентификатор артиста внутри конкретного источника. */
+    val id: String? = null,
+) {
+    /**
+     * Ключ навигации `sourceId|id`. Для старых/смешанных результатов
+     * возвращается имя — тогда экран исполнителя работает в режиме мультипоиска.
+     */
+    val key: String
+        get() = when {
+            sourceId.isBlank() -> name
+            !id.isNullOrBlank() -> "$sourceId|$id"
+            else -> "$sourceId|name:$name"
+        }
+}
+
+/** Данные исполнителя, загруженные напрямую через API конкретного источника. */
+data class ArtistCatalog(
+    val name: String? = null,
+    val artworkUri: String? = null,
+    val tracks: List<Track> = emptyList(),
+    val albums: List<Album> = emptyList(),
 )
 
 data class Playlist(

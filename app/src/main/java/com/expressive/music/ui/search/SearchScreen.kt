@@ -91,7 +91,7 @@ import kotlinx.coroutines.launch
 fun SearchScreen(
     onPlayAll: (List<Track>, Int) -> Unit,
     onAlbumClick: (Album) -> Unit = {},
-    onArtistClick: (String) -> Unit = {},
+    onArtistClick: (Artist) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: SearchViewModel = viewModel(),
 ) {
@@ -406,7 +406,7 @@ fun SearchScreen(
                                 items(state.artists, key = { it.name.lowercase() }) { artist ->
                                     SearchArtistCard(
                                         artist = artist,
-                                        onClick = { onArtistClick(artist.name) },
+                                        onClick = { onArtistClick(artist) },
                                     )
                                 }
                             }

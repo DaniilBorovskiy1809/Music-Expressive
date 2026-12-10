@@ -3,6 +3,8 @@ package com.expressive.music
 import android.app.Application
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import com.expressive.music.data.net.Http
+import com.expressive.music.data.source.EclipsePluginManager
 import com.expressive.music.data.source.LocalArtFetcher
 import com.expressive.music.di.AppContainer
 import kotlinx.coroutines.CoroutineScope
@@ -14,6 +16,23 @@ class MusicApp : Application(), ImageLoaderFactory {
 
     override fun newImageLoader(): ImageLoader =
         ImageLoader.Builder(this)
+            .okHttpClient {
+                Http.client.newBuilder()
+                    .addInterceptor { chain ->
+                        val headers = EclipsePluginManager.cachedImageHeaders(
+                            chain.request().url.toString(),
+                        )
+                        if (headers.isEmpty()) {
+                            chain.proceed(chain.request())
+                        } else {
+                            val request = chain.request().newBuilder().apply {
+                                headers.forEach { (name, value) -> header(name, value) }
+                            }.build()
+                            chain.proceed(request)
+                        }
+                    }
+                    .build()
+            }
             .components {
                 add(LocalArtFetcher.Factory(this@MusicApp))
             }

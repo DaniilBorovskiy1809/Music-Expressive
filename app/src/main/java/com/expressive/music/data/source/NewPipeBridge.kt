@@ -12,6 +12,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.NewPipe
@@ -205,6 +206,7 @@ object NewPipeBridge {
                             ),
                             sourceId = "soundcloud",
                             sourceName = "SoundCloud",
+                            id = item.url,
                         )
                     }
             } catch (error: Throwable) {
@@ -345,15 +347,18 @@ object NewPipeBridge {
     private suspend fun resolveMuxedVideo(
         videoId: String,
         fallbackTitle: String = "Видео",
+        preferredHeight: Int? = null,
     ): VideoClipStream? {
         if (videoId.isBlank()) return null
         val info = callNewPipe(8_000L) {
             StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$videoId")
         }
         val best = info?.videoStreams
-            ?.filter { !it.content.isNullOrBlank() }
+            ?.filter { !it.content.isNullOrBlank() && !it.isVideoOnly }
             ?.sortedWith(
                 compareByDescending<org.schabi.newpipe.extractor.stream.VideoStream> {
+                    preferredHeight == null || it.height == preferredHeight
+                }.thenByDescending {
                     it.format?.suffix.equals("mp4", ignoreCase = true)
                 }.thenByDescending {
                     if (it.height in 1..720) it.height else 0
@@ -375,7 +380,7 @@ object NewPipeBridge {
                     val body = Http.bodyString("$mirror/streams/$videoId")
                     val root = Http.json.parseToJsonElement(body) as? JsonObject ?: return@runCatching null
                     val videos = root["videoStreams"] as? JsonArray ?: return@runCatching null
-                    val stream = videos.filterIsInstance<JsonObject>()
+                    val candidates = videos.filterIsInstance<JsonObject>()
                         .filter { obj ->
                             obj.boolOf("videoOnly") != true &&
                                 !obj.str("url").isNullOrBlank()
@@ -384,7 +389,14 @@ object NewPipeBridge {
                             Regex("""(\d{3,4})p""").find(obj.str("quality").orEmpty())
                                 ?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
                         }
-                        .firstOrNull()
+                    val stream = if (preferredHeight != null) {
+                        candidates.firstOrNull { obj ->
+                            Regex("""(\d{3,4})p""").find(obj.str("quality").orEmpty())
+                                ?.groupValues?.getOrNull(1)?.toIntOrNull() == preferredHeight
+                        } ?: candidates.firstOrNull()
+                    } else {
+                        candidates.firstOrNull()
+                    }
                     val url = stream?.str("url")
                     if (url.isNullOrBlank()) null else VideoClipStream(
                         videoId = videoId,
@@ -404,6 +416,265 @@ object NewPipeBridge {
             resolvePlayableUrl(track.playbackUri, quality = quality)
         }.getOrNull() ?: return track
         return track.copy(playbackUri = resolved)
+    }
+
+    private fun youtubeIdFromLazy(lazyUri: String): String? {
+        val raw = when {
+            lazyUri.startsWith(PREFIX_YTVIDEO) -> lazyUri.removePrefix(PREFIX_YTVIDEO)
+            lazyUri.startsWith(PREFIX_YTMUSIC) -> lazyUri.removePrefix(PREFIX_YTMUSIC)
+            else -> return null
+        }.trim().substringBefore('#').substringBefore('&')
+        if (raw.isBlank()) return null
+        return if (raw.startsWith("http", ignoreCase = true)) {
+            extractVideoId(raw)
+        } else {
+            raw
+        }
+    }
+
+    private suspend fun youtubeInfo(lazyUri: String): StreamInfo? {
+        val videoId = youtubeIdFromLazy(lazyUri) ?: return null
+        ensureInitialized()
+        return runCatching {
+            callNewPipe(9_000L) {
+                StreamInfo.getInfo(
+                    ServiceList.YouTube,
+                    "https://www.youtube.com/watch?v=$videoId",
+                )
+            }
+        }.getOrNull()
+    }
+
+    private suspend fun pipedStreamRoot(videoId: String): JsonObject? {
+        for (mirror in PIPED_VIDEO_MIRRORS) {
+            val root = withTimeoutOrNull(6_000L) {
+                runCatching {
+                    val body = Http.bodyString("$mirror/streams/$videoId")
+                    Http.json.parseToJsonElement(body) as? JsonObject
+                }.getOrNull()
+            }
+            if (root != null) return root
+        }
+        return null
+    }
+
+    private fun pipedDownloadOptions(
+        root: JsonObject?,
+        includeVideo: Boolean,
+    ): DownloadOptions {
+        if (root == null) return DownloadOptions.EMPTY
+        val audio = (root["audioStreams"] as? JsonArray)
+            .orEmpty()
+            .filterIsInstance<JsonObject>()
+            .filter { !it.str("url").isNullOrBlank() }
+            .mapNotNull { stream ->
+                val mime = stream.str("mimeType").orEmpty()
+                val codec = when {
+                    mime.contains("mp4", true) -> "M4A"
+                    mime.contains("webm", true) -> "WEBM"
+                    else -> stream.str("codec")?.uppercase()
+                        ?.substringBefore('.')?.takeIf { it.isNotBlank() }
+                } ?: return@mapNotNull null
+                val bitrate = (stream["bitrate"] as? JsonPrimitive)?.intOrNull
+                    ?.let { if (it > 10_000) it / 1000 else it }
+                    ?: Regex("""(\d{2,4})\s*kbps""")
+                        .find(stream.str("quality").orEmpty())
+                        ?.groupValues?.getOrNull(1)?.toIntOrNull()
+                DownloadOption(
+                    id = "audio:yt:$codec:${bitrate ?: 0}",
+                    kind = DownloadKind.AUDIO,
+                    label = buildString {
+                        append(codec)
+                        if (bitrate != null) append(" · $bitrate kbps")
+                    },
+                    hint = "Аудиодорожка YouTube",
+                    codec = codec,
+                    bitrateKbps = bitrate,
+                )
+            }
+            .distinctBy { "${it.codec}:${it.bitrateKbps}" }
+            .sortedByDescending { it.bitrateKbps ?: 0 }
+
+        val video = if (!includeVideo) {
+            emptyList()
+        } else {
+            (root["videoStreams"] as? JsonArray)
+                .orEmpty()
+                .filterIsInstance<JsonObject>()
+                .filter {
+                    it.boolOf("videoOnly") != true && !it.str("url").isNullOrBlank()
+                }
+                .mapNotNull { stream ->
+                    val height = Regex("""(\d{3,4})p""")
+                        .find(stream.str("quality").orEmpty())
+                        ?.groupValues?.getOrNull(1)?.toIntOrNull()
+                        ?: return@mapNotNull null
+                    val format = stream.str("format").orEmpty()
+                    val suffix = when {
+                        format.contains("WEBM", true) -> "WEBM"
+                        format.contains("MP4", true) || format.contains("MPEG", true) -> "MP4"
+                        else -> "MP4"
+                    }
+                    DownloadOption(
+                        id = "video:yt:$height:$suffix",
+                        kind = DownloadKind.VIDEO,
+                        label = "$suffix · ${height}p",
+                        hint = "Видео со звуком · Piped",
+                        codec = suffix,
+                        height = height,
+                    )
+                }
+                .distinctBy { "${it.height}:${it.codec}" }
+                .sortedByDescending { it.height ?: 0 }
+        }
+
+        return DownloadOptions(audio = audio, video = video)
+    }
+
+    /** Конкретные аудио/видео варианты YouTube для диалога загрузки. */
+    suspend fun downloadOptions(
+        lazyUri: String,
+        includeVideo: Boolean,
+    ): DownloadOptions = withContext(Dispatchers.IO) {
+        val info = youtubeInfo(lazyUri)
+        val videoId = youtubeIdFromLazy(lazyUri)
+        if (info == null) {
+            return@withContext if (videoId == null) {
+                DownloadOptions.EMPTY
+            } else {
+                // NewPipe не ответил — только тогда идём в Piped.
+                pipedDownloadOptions(pipedStreamRoot(videoId), includeVideo)
+            }
+        }
+
+        var audioOptions = info.audioStreams
+            .filter { !it.content.isNullOrBlank() }
+            .mapNotNull { stream ->
+                val codec = stream.format?.suffix?.uppercase()?.takeIf { it.isNotBlank() }
+                    ?: return@mapNotNull null
+                val bitrate = stream.averageBitrate.takeIf { it > 0 }
+                DownloadOption(
+                    id = "audio:yt:$codec:${bitrate ?: 0}",
+                    kind = DownloadKind.AUDIO,
+                    label = buildString {
+                        append(codec)
+                        if (bitrate != null) append(" · $bitrate kbps")
+                    },
+                    hint = stream.format?.mimeType?.substringBefore(';')
+                        ?.takeIf { it.isNotBlank() }
+                        ?: "Аудиодорожка YouTube",
+                    codec = codec,
+                    bitrateKbps = bitrate,
+                )
+            }
+            .distinctBy { "${it.codec}:${it.bitrateKbps}" }
+            .sortedByDescending { it.bitrateKbps ?: 0 }
+
+        var videoOptions = if (!includeVideo) {
+            emptyList()
+        } else {
+            info.videoStreams
+                .filter { !it.content.isNullOrBlank() && !it.isVideoOnly && it.height > 0 }
+                .mapNotNull { stream ->
+                    val height = stream.height.takeIf { it > 0 } ?: return@mapNotNull null
+                    val suffix = stream.format?.suffix?.uppercase()?.takeIf { it.isNotBlank() }
+                        ?: "MP4"
+                    DownloadOption(
+                        id = "video:yt:$height:$suffix",
+                        kind = DownloadKind.VIDEO,
+                        label = "$suffix · ${height}p",
+                        hint = "Видео со звуком · ${stream.fps.takeIf { it > 0 }?.let { "$it fps · " }.orEmpty()}$height p",
+                        codec = suffix,
+                        height = height,
+                    )
+                }
+                .distinctBy { "${it.height}:${it.codec}" }
+                .sortedByDescending { it.height ?: 0 }
+        }
+
+        // Piped — только резерв: не тратим до трёх 6-секундных ожиданий,
+        // если NewPipe уже отдал все нужные варианты.
+        if (audioOptions.isEmpty() || (includeVideo && videoOptions.isEmpty())) {
+            val fallback = if (videoId != null) {
+                pipedDownloadOptions(pipedStreamRoot(videoId), includeVideo)
+            } else {
+                DownloadOptions.EMPTY
+            }
+            if (audioOptions.isEmpty()) audioOptions = fallback.audio
+            if (includeVideo && videoOptions.isEmpty()) videoOptions = fallback.video
+        }
+
+        DownloadOptions(audio = audioOptions, video = videoOptions)
+    }
+
+    suspend fun resolveAudioDownload(
+        lazyUri: String,
+        option: DownloadOption,
+        forceRefresh: Boolean = false,
+    ): String? = withContext(Dispatchers.IO) {
+        val info = youtubeInfo(lazyUri)
+        if (info != null) {
+            val streams = info.audioStreams.filter { !it.content.isNullOrBlank() }
+            val wantedCodec = option.codec?.lowercase()
+            val wantedBitrate = option.bitrateKbps
+            val selected = streams.firstOrNull { stream ->
+                val codec = stream.format?.suffix?.lowercase()
+                (wantedCodec == null || codec == wantedCodec) &&
+                    (wantedBitrate == null || stream.averageBitrate == wantedBitrate)
+            } ?: streams.firstOrNull { stream ->
+                wantedCodec == null || stream.format?.suffix?.equals(wantedCodec, true) == true
+            } ?: streams.maxByOrNull { it.averageBitrate }
+            selected?.content?.let { return@withContext it }
+        }
+
+        val videoId = youtubeIdFromLazy(lazyUri) ?: return@withContext null
+        val root = pipedStreamRoot(videoId) ?: return@withContext null
+        val streams = (root["audioStreams"] as? JsonArray)
+            .orEmpty()
+            .filterIsInstance<JsonObject>()
+            .filter { !it.str("url").isNullOrBlank() }
+        val wantedCodec = option.codec?.lowercase()
+        val wantedBitrate = option.bitrateKbps
+        fun codecOf(stream: JsonObject): String? {
+            val mime = stream.str("mimeType").orEmpty()
+            return when {
+                mime.contains("mp4", true) -> "m4a"
+                mime.contains("webm", true) -> "webm"
+                else -> stream.str("codec")?.substringBefore('.')?.lowercase()
+            }
+        }
+        fun bitrateOf(stream: JsonObject): Int? =
+            (stream["bitrate"] as? JsonPrimitive)?.intOrNull
+                ?.let { if (it > 10_000) it / 1000 else it }
+
+        val selected = streams.firstOrNull { stream ->
+            (wantedCodec == null || codecOf(stream) == wantedCodec) &&
+                (wantedBitrate == null || bitrateOf(stream) == wantedBitrate)
+        } ?: streams.firstOrNull { stream ->
+            wantedCodec == null || codecOf(stream) == wantedCodec
+        } ?: streams.maxByOrNull { bitrateOf(it) ?: 0 }
+        selected?.str("url")
+    }
+
+    suspend fun resolveVideoDownload(
+        lazyUri: String,
+        height: Int?,
+        forceRefresh: Boolean = false,
+    ): String? = withContext(Dispatchers.IO) {
+        val info = youtubeInfo(lazyUri)
+        if (info != null) {
+            val muxed = info.videoStreams
+                .filter { !it.content.isNullOrBlank() && !it.isVideoOnly && it.height > 0 }
+            val selected = if (height == null) {
+                muxed.maxByOrNull { it.height }
+            } else {
+                muxed.filter { it.height == height }.maxByOrNull { it.height }
+                    ?: muxed.minByOrNull { kotlin.math.abs(it.height - height) }
+            }
+            selected?.content?.let { return@withContext it }
+        }
+        val videoId = youtubeIdFromLazy(lazyUri) ?: return@withContext null
+        resolveMuxedVideo(videoId, preferredHeight = height)?.streamUrl
     }
 
     suspend fun resolvePlayableUrl(

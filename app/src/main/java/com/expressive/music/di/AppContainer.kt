@@ -84,7 +84,7 @@ class AppContainer(context: Context) {
 
     val lyrics: LyricsRepository = LyricsRepository(appContext, database.lyrics(), preferences)
 
-    val downloads: DownloadRepository = DownloadRepository(appContext, database, preferences)
+    val downloads: DownloadRepository = DownloadRepository(appContext, database, preferences, registry)
 
     val history: SearchHistoryRepository = SearchHistoryRepository(database.history())
 

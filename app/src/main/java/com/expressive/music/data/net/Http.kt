@@ -137,8 +137,8 @@ object Http {
         }
     }
 
-    suspend fun bytes(url: String): ByteArray {
-        val response = NetworkModule.raw.get(url)
+    suspend fun bytes(url: String, headers: Map<String, String> = emptyMap()): ByteArray {
+        val response = NetworkModule.raw.get(url, headers)
         if (!response.isSuccessful) throw IOException("HTTP ${response.code()} для $url")
         return response.body()?.use { it.bytes() } ?: throw IOException("Пустой ответ от $url")
     }

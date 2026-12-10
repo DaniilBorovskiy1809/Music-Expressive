@@ -3,6 +3,7 @@ package com.expressive.music.data.source
 import android.util.Base64
 import com.expressive.music.data.model.Album
 import com.expressive.music.data.model.Artist
+import com.expressive.music.data.model.ArtistCatalog
 import com.expressive.music.data.model.Track
 import com.expressive.music.data.net.Http
 import kotlinx.coroutines.Dispatchers
@@ -328,6 +329,43 @@ class MonochromeTidalSource : MusicSource {
 
     private val tidalTrackUrlRegex = Regex("""tidal\.com/(?:browse/)?track/(\d+)""", RegexOption.IGNORE_CASE)
 
+    override suspend fun downloadOptions(
+        playbackUri: String,
+        includeVideo: Boolean,
+    ): DownloadOptions = DownloadOptions(
+        audio = listOf(
+            DownloadOption(
+                id = "audio:monochrome:flac",
+                kind = DownloadKind.AUDIO,
+                label = "FLAC · Lossless",
+                hint = "Без потерь; если недоступно, будет загружен AAC",
+                codec = "FLAC",
+            ),
+            DownloadOption(
+                id = "audio:monochrome:aac",
+                kind = DownloadKind.AUDIO,
+                label = "AAC · 320 kbps",
+                hint = "Компактнее FLAC, совместимо со всеми плеерами",
+                codec = "AAC",
+                bitrateKbps = 320,
+            ),
+        ),
+    )
+
+    override suspend fun resolveDownload(
+        playbackUri: String,
+        option: DownloadOption?,
+        forceRefresh: Boolean,
+        quality: StreamQuality?,
+    ): String? {
+        val desired = when {
+            option == null -> quality
+            option.codec?.contains("flac", ignoreCase = true) == true -> StreamQuality.LOSSLESS
+            else -> StreamQuality.HIGH
+        }
+        return resolvePlayableUrl(playbackUri, forceRefresh, desired)
+    }
+
     override suspend fun search(query: String, limit: Int): List<Track> = withContext(Dispatchers.IO) {
         if (query.isBlank()) return@withContext emptyList()
         refreshInstancesIfNeeded()
@@ -420,6 +458,41 @@ class MonochromeTidalSource : MusicSource {
                 }.awaitAll()
             }
             attempts.firstOrNull { it.isNotEmpty() } ?: emptyList()
+        }
+
+    override suspend fun artistCatalog(artistId: String): ArtistCatalog? =
+        withContext(Dispatchers.IO) {
+            val idValue = artistId.trim().takeIf { it.isNotBlank() } ?: return@withContext null
+            refreshInstancesIfNeeded()
+            for (mirror in cachedApi) {
+                val body = runCatching {
+                    Http.bodyString("$mirror/artists/$idValue", apiHeaders(mirror))
+                }.getOrNull() ?: continue
+                val root = runCatching { Http.json.parseToJsonElement(body) as? JsonObject }
+                    .getOrNull() ?: continue
+                val name = root.str("displayName") ?: root.str("name")
+                val artwork = (root.str("avatar") ?: root.str("picture"))?.let(::coverUrl)
+                val tracks = (root["topTracks"] as? JsonArray).orEmpty()
+                    .filterIsInstance<JsonObject>()
+                    .mapNotNull { parseTidalTrack(it, fallbackArtwork = artwork) }
+                val albumItems = LinkedHashMap<String, JsonObject>()
+                listOf("albums", "releases", "singles", "compilations").forEach { key ->
+                    (root[key] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().forEach { item ->
+                        val id = item.str("releaseId") ?: item.str("id") ?: return@forEach
+                        albumItems.putIfAbsent(id, item)
+                    }
+                }
+                val albums = albumItems.values.mapNotNull { parseTidalAlbum(it) }
+                if (tracks.isNotEmpty() || albums.isNotEmpty()) {
+                    return@withContext ArtistCatalog(
+                        name = name,
+                        artworkUri = artwork,
+                        tracks = tracks,
+                        albums = albums,
+                    )
+                }
+            }
+            null
         }
 
     override suspend fun searchAlbums(query: String, limit: Int): List<Album> =
@@ -605,28 +678,30 @@ class MonochromeTidalSource : MusicSource {
             else -> null
         } ?: return emptyList()
 
-        return items.filterIsInstance<JsonObject>().take(limit).mapNotNull { item ->
-            val albumId = item.str("releaseId")
-                ?: item.str("id")
-                ?: item.longVal("id")?.toString()
-                ?: return@mapNotNull null
-            val albumTitle = item.str("title") ?: item.str("name") ?: return@mapNotNull null
-            val artist = artistNameOf(item)
-            val cover = item.str("artwork") ?: item.str("cover") ?: item.str("image")
-                ?: (item["album"] as? JsonObject)?.str("cover")
-            Album(
-                key = "monochrome|$albumId",
-                title = albumTitle,
-                artist = artist,
-                artworkUri = cover?.let(::coverUrl),
-                trackCount = item.longVal("trackCount")?.toInt()
-                    ?: item.longVal("numberOfTracks")?.toInt()
-                    ?: 0,
-                year = item.str("releaseDate")?.take(4)?.toIntOrNull(),
-                sourceId = id,
-                sourceName = this.title,
-            )
-        }
+        return items.filterIsInstance<JsonObject>().take(limit).mapNotNull(::parseTidalAlbum)
+    }
+
+    private fun parseTidalAlbum(item: JsonObject): Album? {
+        val albumId = item.str("releaseId")
+            ?: item.str("id")
+            ?: item.longVal("id")?.toString()
+            ?: return null
+        val albumTitle = item.str("title") ?: item.str("name") ?: return null
+        val artist = artistNameOf(item)
+        val cover = item.str("artwork") ?: item.str("cover") ?: item.str("image")
+            ?: (item["album"] as? JsonObject)?.str("cover")
+        return Album(
+            key = "monochrome|$albumId",
+            title = albumTitle,
+            artist = artist,
+            artworkUri = cover?.let(::coverUrl),
+            trackCount = item.longVal("trackCount")?.toInt()
+                ?: item.longVal("numberOfTracks")?.toInt()
+                ?: 0,
+            year = item.str("releaseDate")?.take(4)?.toIntOrNull(),
+            sourceId = id,
+            sourceName = title,
+        )
     }
 
     private fun parseAlbumTracks(body: String, albumId: String): List<Track> {
@@ -679,6 +754,8 @@ class MonochromeTidalSource : MusicSource {
                     artworkUri = picture?.let(::coverUrl),
                     sourceId = id,
                     sourceName = title,
+                    id = item.str("id") ?: item.longVal("id")?.toString()
+                        ?: item.str("artistId"),
                 )
             }
             .distinctBy { it.name.lowercase() }
@@ -713,6 +790,13 @@ class MonochromeTidalSource : MusicSource {
             ?: albumObj?.str("id")
             ?: albumObj?.longVal("id")?.toString()
         val albumKey = albumId?.let { "monochrome|$it" } ?: fallbackAlbumKey
+        val firstArtist = (item["artists"] as? JsonArray)
+            ?.filterIsInstance<JsonObject>()
+            ?.firstOrNull()
+        val artistId = firstArtist?.str("artistId")
+            ?: firstArtist?.str("id")
+            ?: item.str("artistId")
+            ?: (item["artist"] as? JsonObject)?.str("id")
 
         val track = Track(
             id = "monochrome:$trackId",
@@ -725,6 +809,7 @@ class MonochromeTidalSource : MusicSource {
             playbackUri = PREFIX + trackId,
             sourceId = id,
             sourceName = title,
+            artistId = artistId,
             trackNumber = item.longVal("trackNumber")?.toInt()
                 ?: item.longVal("trackNo")?.toInt(),
             year = item.str("releaseDate")?.take(4)

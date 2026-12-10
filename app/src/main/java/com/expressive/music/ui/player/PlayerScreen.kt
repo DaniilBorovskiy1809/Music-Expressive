@@ -160,7 +160,7 @@ private enum class PlayerTab(val label: String, val icon: ImageVector) {
 @Composable
 fun PlayerScreen(
     onBack: () -> Unit,
-    onArtistClick: (String) -> Unit = {},
+    onArtistClick: (Track) -> Unit = {},
     onAlbumClick: (String) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: PlayerViewModel = viewModel(),
@@ -609,7 +609,7 @@ fun PlayerScreen(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(ExpressiveCorners.Small))
                                     .clickable(enabled = track.artist.isNotBlank()) {
-                                        onArtistClick(track.artist)
+                                        onArtistClick(track)
                                     },
                             )
                             if (!track.album.isNullOrBlank() && !track.albumKey.isNullOrBlank()) {

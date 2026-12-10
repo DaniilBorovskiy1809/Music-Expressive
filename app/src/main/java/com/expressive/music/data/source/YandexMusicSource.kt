@@ -2,6 +2,7 @@ package com.expressive.music.data.source
 
 import com.expressive.music.data.model.Album
 import com.expressive.music.data.model.Artist
+import com.expressive.music.data.model.ArtistCatalog
 import com.expressive.music.data.model.Track
 import com.expressive.music.data.model.TrackKeys
 import com.expressive.music.data.net.Http
@@ -106,6 +107,42 @@ class YandexMusicSource : MusicSource {
     override suspend fun searchArtists(query: String, limit: Int): List<Artist> =
         searchBundle(query).artists.take(limit)
 
+    override suspend fun artistCatalog(artistId: String): ArtistCatalog? =
+        withContext(Dispatchers.IO) {
+            val idValue = artistId.trim().takeIf { it.isNotBlank() } ?: return@withContext null
+            fun endpoint(path: String, pageSize: Int): String =
+                "$BASE/$path".toHttpUrlOrNull()
+                    ?.newBuilder()
+                    ?.addQueryParameter("page", "0")
+                    ?.addQueryParameter("page-size", pageSize.toString())
+                    ?.build()
+                    ?.toString()
+                    ?: "$BASE/$path"
+
+            val tracksBody = runCatching {
+                Http.bodyString(endpoint("artists/$idValue/tracks", 60), baseHeaders())
+            }.getOrNull()
+            val albumsBody = runCatching {
+                Http.bodyString(endpoint("artists/$idValue/direct-albums", 30), baseHeaders())
+            }.getOrNull()
+            val tracks = ((resultOf(tracksBody.orEmpty()) as? JsonObject)?.get("tracks") as? JsonArray)
+                ?.filterIsInstance<JsonObject>()
+                ?.mapNotNull(::parseTrack)
+                .orEmpty()
+            val albums = ((resultOf(albumsBody.orEmpty()) as? JsonObject)?.get("albums") as? JsonArray)
+                ?.filterIsInstance<JsonObject>()
+                ?.mapNotNull(::parseAlbum)
+                .orEmpty()
+            if (tracks.isEmpty() && albums.isEmpty()) return@withContext null
+            ArtistCatalog(
+                name = tracks.firstOrNull()?.artist ?: albums.firstOrNull()?.artist,
+                artworkUri = tracks.firstNotNullOfOrNull { it.artworkUri }
+                    ?: albums.firstNotNullOfOrNull { it.artworkUri },
+                tracks = tracks,
+                albums = albums,
+            )
+        }
+
     private data class YandexSearchBundle(
         val tracks: List<Track>,
         val albums: List<Album>,
@@ -173,6 +210,7 @@ class YandexMusicSource : MusicSource {
             artworkUri = artwork,
             sourceId = SOURCE_ID,
             sourceName = SOURCE_TITLE,
+            id = item.str("id") ?: item.longVal("id")?.toString(),
         )
     }
 
@@ -285,6 +323,82 @@ class YandexMusicSource : MusicSource {
             streamCache[cacheKey] = stream to now
             stream
         }
+
+    suspend fun downloadOptionsInternal(lazyUri: String): DownloadOptions =
+        withContext(Dispatchers.IO) {
+            val key = lazyUri.removePrefix(PREFIX).trim().substringBefore('#')
+            if (key.isBlank()) return@withContext DownloadOptions.EMPTY
+            val options = fetchDownloadInfo(key)
+            val audio = options.map { option ->
+                val codec = option.codec.uppercase()
+                DownloadOption(
+                    id = "audio:yandex:${codec.lowercase()}:${option.bitrateKbps}:${option.preview}",
+                    kind = DownloadKind.AUDIO,
+                    label = buildString {
+                        append(codec)
+                        if (option.bitrateKbps > 0) append(" · ${option.bitrateKbps} kbps")
+                        if (option.preview) append(" · 30 сек")
+                    },
+                    hint = if (option.preview) {
+                        "Превью без подписки Яндекс Плюс"
+                    } else {
+                        "Полная аудиодорожка Яндекс Музыки"
+                    },
+                    codec = codec,
+                    bitrateKbps = option.bitrateKbps.takeIf { it > 0 },
+                )
+            }.distinctBy { "${it.codec}:${it.bitrateKbps}:${it.hint}" }
+                .sortedWith(
+                    compareBy<DownloadOption> { it.hint.contains("30 сек") }
+                        .thenByDescending { it.bitrateKbps ?: 0 },
+                )
+
+            val lossless = if (!YandexSession.token.isNullOrBlank()) {
+                runCatching { tryLossless(key) }.getOrNull()
+            } else {
+                null
+            }
+            val withLossless = if (lossless != null) {
+                listOf(
+                    DownloadOption(
+                        id = "audio:yandex:flac:${lossless.bitrateKbps ?: 0}:false",
+                        kind = DownloadKind.AUDIO,
+                        label = "FLAC · Lossless",
+                        hint = "Без потерь · ${lossless.bitrateKbps ?: 0} kbps",
+                        codec = "FLAC",
+                        bitrateKbps = lossless.bitrateKbps,
+                    ),
+                ) + audio
+            } else {
+                audio
+            }
+            DownloadOptions(audio = withLossless)
+        }
+
+    suspend fun resolveDownloadInternal(
+        lazyUri: String,
+        codec: String?,
+        bitrateKbps: Int?,
+        forceRefresh: Boolean = false,
+    ): String? = withContext(Dispatchers.IO) {
+        val key = lazyUri.removePrefix(PREFIX).trim().substringBefore('#')
+        if (key.isBlank()) return@withContext null
+        if (codec?.contains("flac", ignoreCase = true) == true) {
+            return@withContext tryLossless(key)?.url
+        }
+        val options = fetchDownloadInfo(key)
+        val chosen = options.sortedWith(
+            compareBy<YandexDownloadOption> { it.preview }
+                .thenByDescending { option ->
+                    codec == null || option.codec.equals(codec, ignoreCase = true)
+                }
+                .thenByDescending { option ->
+                    bitrateKbps == null || option.bitrateKbps == bitrateKbps
+                }
+                .thenByDescending { it.bitrateKbps },
+        ).firstOrNull()
+        chosen?.let { buildDirectLink(it.downloadInfoUrl) }
+    }
 
     suspend fun inspectInternal(lazyUri: String): StreamProbe? = withContext(Dispatchers.IO) {
         val stream = resolveStream(lazyUri) ?: return@withContext null
@@ -838,6 +952,10 @@ class YandexMusicSource : MusicSource {
             ?.mapNotNull { it.str("name")?.takeIf(String::isNotBlank) }
             ?.joinToString(", ")
             .orEmpty()
+        val firstArtist = (item["artists"] as? JsonArray)
+            ?.filterIsInstance<JsonObject>()
+            ?.firstOrNull()
+        val artistId = firstArtist?.let { it.str("id") ?: it.longVal("id")?.toString() }
 
         val cover = (item.str("coverUri") ?: album?.str("coverUri"))
             ?.replace("%%", "600x600")
@@ -856,6 +974,7 @@ class YandexMusicSource : MusicSource {
             playbackUri = PREFIX + key,
             sourceId = SOURCE_ID,
             sourceName = SOURCE_TITLE,
+            artistId = artistId,
             trackNumber = trackNumber,
             year = album?.str("year") ?: item.str("year"),
         )
@@ -940,6 +1059,27 @@ class YandexMusicSource : MusicSource {
     private fun JsonObject.bool(key: String): Boolean? =
         (this[key] as? JsonPrimitive)?.booleanOrNull
 
+    override suspend fun downloadOptions(
+        playbackUri: String,
+        includeVideo: Boolean,
+    ): DownloadOptions = downloadOptionsInternal(playbackUri)
+
+    override suspend fun resolveDownload(
+        playbackUri: String,
+        option: DownloadOption?,
+        forceRefresh: Boolean,
+        quality: StreamQuality?,
+    ): String? = if (option == null) {
+        resolvePlayableUrlInternal(playbackUri, forceRefresh, quality)
+    } else {
+        resolveDownloadInternal(
+            lazyUri = playbackUri,
+            codec = option.codec,
+            bitrateKbps = option.bitrateKbps,
+            forceRefresh = forceRefresh,
+        )
+    }
+
     private data class YandexDownloadOption(
         val codec: String,
         val bitrateKbps: Int,
@@ -970,6 +1110,21 @@ class YandexMusicSource : MusicSource {
         ): String? = shared.resolvePlayableUrlInternal(lazyUri, forceRefresh, requestedQuality)
 
         suspend fun inspect(lazyUri: String): StreamProbe? = shared.inspectInternal(lazyUri)
+
+        suspend fun downloadOptions(lazyUri: String): DownloadOptions =
+            shared.downloadOptionsInternal(lazyUri)
+
+        suspend fun resolveDownload(
+            lazyUri: String,
+            codec: String?,
+            bitrateKbps: Int?,
+            forceRefresh: Boolean = false,
+        ): String? = shared.resolveDownloadInternal(
+            lazyUri,
+            codec,
+            bitrateKbps,
+            forceRefresh,
+        )
 
         suspend fun accountStatus(token: String?): YandexAccountStatus =
             shared.accountStatusInternal(token)

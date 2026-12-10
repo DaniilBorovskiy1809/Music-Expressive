@@ -46,8 +46,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.expressive.music.data.model.Artist
 import com.expressive.music.data.model.Track
-import com.expressive.music.data.source.StreamQuality
+import com.expressive.music.data.repo.DownloadPrompt
 import com.expressive.music.data.source.YandexRemotePlaylist
 import com.expressive.music.ui.LocalAlbumNavigation
 import com.expressive.music.ui.LocalApp
@@ -76,7 +77,7 @@ object Routes {
     const val LIBRARY = "library/{tabIndex}?favorites={favorites}"
     const val SETTINGS = "settings"
     const val ALBUM = "album/{albumKey}"
-    const val ARTIST = "artist/{artistName}"
+    const val ARTIST = "artist/{artistKey}?name={name}"
     const val PLAYLIST = "playlist/{playlistId}"
     const val YANDEX_PLAYLIST = "yandexPlaylist/{uid}/{kind}?title={title}"
     const val YANDEX_LIKES = "yandexLikes"
@@ -85,7 +86,19 @@ object Routes {
     fun library(tabIndex: Int = 0, favorites: Boolean = false) =
         "library/$tabIndex?favorites=$favorites"
     fun album(albumKey: String) = "album/${encodeArg(albumKey)}"
-    fun artist(artistName: String) = "artist/${encodeArg(artistName)}"
+    fun artist(artistName: String, sourceId: String? = null, artistId: String? = null): String {
+        val name = artistName.trim()
+        val safeSource = sourceId?.trim().orEmpty()
+        val key = when {
+            safeSource.isBlank() -> name
+            !artistId.isNullOrBlank() -> "$safeSource|${artistId.trim()}"
+            else -> "$safeSource|name:$name"
+        }
+        return "artist/${encodeArg(key)}?name=${encodeArg(name)}"
+    }
+
+    fun artist(artist: Artist): String =
+        artist(artist.name, artist.sourceId.ifBlank { null }, artist.id)
     fun playlist(id: Long) = "playlist/$id"
     fun yandexPlaylist(playlist: YandexRemotePlaylist) =
         "yandexPlaylist/${playlist.uid}/${playlist.kind}?title=${encodeArg(playlist.title)}"
@@ -140,10 +153,8 @@ fun AppRoot(
     var playerOpen by rememberSaveable { mutableStateOf(false) }
 
     val downloads = container?.downloads
-    val qualityPrompt by (downloads?.qualityPrompt ?: emptyFlow<Track?>())
+    val qualityPrompt by (downloads?.qualityPrompt ?: emptyFlow<DownloadPrompt?>())
         .collectAsStateWithLifecycle(initialValue = null)
-    val defaultDownloadQuality by (container?.preferences?.downloadQuality ?: emptyFlow<StreamQuality>())
-        .collectAsStateWithLifecycle(initialValue = StreamQuality.HIGH)
     val scope = rememberCoroutineScope()
 
     BackHandler(enabled = playerOpen) { playerOpen = false }
@@ -289,7 +300,7 @@ fun AppRoot(
                 val favorites = entry.arguments?.getBoolean("favorites") ?: false
                 LibraryScreen(
                     onAlbumClick = { album -> navController.navigate(Routes.album(album.key)) },
-                    onArtistClick = { artist -> navController.navigate(Routes.artist(artist.name)) },
+                    onArtistClick = { artist -> navController.navigate(Routes.artist(artist)) },
                     onPlaylistClick = { id -> navController.navigate(Routes.playlist(id)) },
                     onYandexPlaylistClick = { playlist ->
                         navController.navigate(Routes.yandexPlaylist(playlist))
@@ -308,16 +319,25 @@ fun AppRoot(
                 AlbumScreen(
                     albumKey = decodeArg(entry.arguments?.getString("albumKey").orEmpty()),
                     onBack = { navController.popBackStack() },
-                    onArtistClick = { artist -> navController.navigate(Routes.artist(artist)) },
+                    onArtistClick = { album ->
+                        navController.navigate(Routes.artist(album.artist, album.sourceId))
+                    },
                 )
             }
 
             composable(
                 route = Routes.ARTIST,
-                arguments = listOf(navArgument("artistName") { type = NavType.StringType }),
+                arguments = listOf(
+                    navArgument("artistKey") { type = NavType.StringType },
+                    navArgument("name") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                ),
             ) { entry ->
                 ArtistScreen(
-                    artistName = decodeArg(entry.arguments?.getString("artistName").orEmpty()),
+                    artistName = decodeArg(entry.arguments?.getString("name").orEmpty()),
+                    artistKey = decodeArg(entry.arguments?.getString("artistKey").orEmpty()),
                     onBack = { navController.popBackStack() },
                     onAlbumClick = { album -> navController.navigate(Routes.album(album.key)) },
                 )
@@ -393,9 +413,11 @@ fun AppRoot(
         ) {
             PlayerScreen(
                 onBack = { playerOpen = false },
-                onArtistClick = { artist ->
+                onArtistClick = { track ->
                     playerOpen = false
-                    navController.navigate(Routes.artist(artist))
+                    navController.navigate(
+                        Routes.artist(track.artist, track.sourceId, track.artistId),
+                    )
                 },
                 onAlbumClick = { key ->
                     playerOpen = false
@@ -405,13 +427,12 @@ fun AppRoot(
             )
         }
 
-        qualityPrompt?.let { track ->
+        qualityPrompt?.let { prompt ->
             DownloadQualityDialog(
-                track = track,
-                initialQuality = defaultDownloadQuality,
+                prompt = prompt,
                 onDismiss = { downloads?.dismissQualityPrompt() },
-                onConfirm = { quality, remember ->
-                    scope.launch { downloads?.confirmQuality(track, quality, remember) }
+                onConfirm = { option, remember ->
+                    scope.launch { downloads?.confirmQuality(prompt, option, remember) }
                 },
             )
         }

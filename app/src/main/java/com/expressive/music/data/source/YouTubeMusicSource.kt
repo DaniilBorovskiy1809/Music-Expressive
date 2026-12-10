@@ -2,6 +2,7 @@ package com.expressive.music.data.source
 
 import com.expressive.music.data.model.Album
 import com.expressive.music.data.model.Artist
+import com.expressive.music.data.model.ArtistCatalog
 import com.expressive.music.data.model.Track
 import com.expressive.music.data.net.Http
 import kotlinx.coroutines.async
@@ -85,6 +86,50 @@ class YouTubeMusicSource : MusicSource {
         return runCatching { ytmSearch(query).artists.take(limit) }.getOrDefault(emptyList())
     }
 
+    override suspend fun artistCatalog(artistId: String): ArtistCatalog? {
+        val idValue = artistId.trim().takeIf { it.isNotBlank() } ?: return null
+        return browseYtmArtist(idValue)
+    }
+
+    private suspend fun browseYtmArtist(artistId: String): ArtistCatalog? {
+        val payload = """{ $ytmContext, "browseId": ${JsonPrimitive(artistId)} }"""
+        val root = ytmPost("browse", payload) ?: return null
+        var name: String? = null
+        var artwork: String? = null
+        walkYtm(root) { obj ->
+            val header = (obj["musicImmersiveHeaderRenderer"] as? JsonObject)
+                ?: (obj["musicVisualHeaderRenderer"] as? JsonObject)
+                ?: (obj["musicResponsiveHeaderRenderer"] as? JsonObject)
+            if (header != null) {
+                name = name ?: extractRunsText(header["title"])
+                artwork = artwork ?: findYtmArtwork(header)
+            }
+        }
+        val tracks = LinkedHashMap<String, Track>()
+        walkYtm(root) { obj ->
+            (obj["musicResponsiveListItemRenderer"] as? JsonObject)?.let { renderer ->
+                parseYtmTrack(renderer, artistFallback = name)?.let {
+                    tracks.putIfAbsent(it.id, it)
+                }
+            }
+        }
+        val albums = LinkedHashMap<String, Album>()
+        walkYtm(root) { obj ->
+            (obj["musicTwoRowItemRenderer"] as? JsonObject)?.let { renderer ->
+                parseYtmAlbum(renderer)?.let { albums.putIfAbsent(it.key, it) }
+            }
+        }
+        if (tracks.isEmpty() && albums.isEmpty()) return null
+        return ArtistCatalog(
+            name = name,
+            artworkUri = artwork
+                ?: tracks.values.firstNotNullOfOrNull { it.artworkUri }
+                ?: albums.values.firstNotNullOfOrNull { it.artworkUri },
+            tracks = tracks.values.toList(),
+            albums = albums.values.toList(),
+        )
+    }
+
     override suspend fun albumTracks(albumKey: String): List<Track> {
         val opaque = albumKey.substringAfter('|', "").trim()
         if (opaque.isBlank()) return emptyList()
@@ -93,6 +138,39 @@ class YouTubeMusicSource : MusicSource {
             if (tracks.isNotEmpty()) return tracks
         }
         return NewPipeBridge.playlistTracks(id, opaque)
+    }
+
+    override suspend fun downloadOptions(
+        playbackUri: String,
+        includeVideo: Boolean,
+    ): DownloadOptions = NewPipeBridge.downloadOptions(
+        lazyUri = playbackUri,
+        includeVideo = includeVideo,
+    )
+
+    override suspend fun resolveDownload(
+        playbackUri: String,
+        option: DownloadOption?,
+        forceRefresh: Boolean,
+        quality: StreamQuality?,
+    ): String? = when {
+        option == null -> NewPipeBridge.resolvePlayableUrl(
+            lazyUri = playbackUri,
+            forceRefresh = forceRefresh,
+            quality = quality,
+        )
+
+        option.isVideo -> NewPipeBridge.resolveVideoDownload(
+            lazyUri = playbackUri,
+            height = option.height,
+            forceRefresh = forceRefresh,
+        )
+
+        else -> NewPipeBridge.resolveAudioDownload(
+            lazyUri = playbackUri,
+            option = option,
+            forceRefresh = forceRefresh,
+        )
     }
 
     override suspend fun resolveUrl(url: String): List<Track> {
@@ -392,6 +470,7 @@ class YouTubeMusicSource : MusicSource {
             artworkUri = hiResYtmArtwork(findYtmArtwork(renderer)),
             sourceId = id,
             sourceName = title,
+            id = browseId,
         )
     }
 

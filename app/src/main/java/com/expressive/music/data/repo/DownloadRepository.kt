@@ -14,6 +14,9 @@ import com.expressive.music.data.db.MusicDatabase
 import com.expressive.music.data.model.Track
 import com.expressive.music.data.repo.Mappers.toDomain
 import com.expressive.music.data.repo.Mappers.toEntity
+import com.expressive.music.data.source.DownloadOption
+import com.expressive.music.data.source.DownloadOptions
+import com.expressive.music.data.source.SourceRegistry
 import com.expressive.music.data.source.StreamQuality
 import com.expressive.music.download.DownloadWorker
 import kotlinx.coroutines.flow.Flow
@@ -22,6 +25,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import java.io.File
+
+/** Состояние диалога: конкретные варианты уже загружены у источника. */
+data class DownloadPrompt(
+    val track: Track,
+    val options: DownloadOptions,
+    val initialOption: DownloadOption?,
+)
 
 /**
  * Очередь загрузок: офлайн-копии треков попадают в Music/Expressive
@@ -36,12 +46,13 @@ class DownloadRepository(
     private val context: Context,
     private val db: MusicDatabase,
     private val preferences: PreferencesRepository,
+    private val registry: SourceRegistry,
 ) {
 
     private val workManager: WorkManager get() = WorkManager.getInstance(context)
 
-    private val _qualityPrompt = MutableStateFlow<Track?>(null)
-    val qualityPrompt: StateFlow<Track?> = _qualityPrompt.asStateFlow()
+    private val _qualityPrompt = MutableStateFlow<DownloadPrompt?>(null)
+    val qualityPrompt: StateFlow<DownloadPrompt?> = _qualityPrompt.asStateFlow()
 
     fun observe(): Flow<List<DownloadEntity>> = db.downloads().observeAll()
 
@@ -53,7 +64,7 @@ class DownloadRepository(
     suspend fun isDownloaded(trackId: String): Boolean =
         db.downloads().byId(trackId)?.status == DownloadEntity.STATUS_DONE
 
-    /** Точка входа для всех кнопок «Скачать»: при необходимости спрашивает качество. */
+    /** Точка входа для всех кнопок «Скачать»: строит меню реальных вариантов. */
     suspend fun request(track: Track) {
         val existing = db.downloads().byId(track.id)
         if (existing != null) {
@@ -65,13 +76,38 @@ class DownloadRepository(
             }
         }
 
-        if (!StreamQuality.supportsDownloadChoice(track.sourceId) ||
-            !preferences.askDownloadQualityOnce()
-        ) {
-            enqueue(track)
+        val options = runCatching { registry.downloadOptions(track) }
+            .getOrDefault(DownloadOptions.EMPTY)
+        val preferredQuality = preferences.downloadQualityOnce()
+        val rememberedId = preferences.downloadOptionOnce()
+            ?.takeIf { it.startsWith("${track.sourceId}|") }
+            ?.substringAfter('|')
+        val remembered = options.optionById(rememberedId)
+
+        // Видео всегда требует явного выбора «аудио или видео»: это принципиально
+        // разные файлы. Аудио спрашиваем, только если есть что выбирать.
+        val askAudio = preferences.askDownloadQualityOnce() && options.audio.size > 1
+        val askVideo = track.isVideo && options.hasVideo
+        if (!askAudio && !askVideo) {
+            enqueue(
+                track = track,
+                option = remembered?.takeUnless { it.isVideo }
+                    ?: options.defaultAudio(preferredQuality),
+                quality = preferredQuality,
+            )
             return
         }
-        _qualityPrompt.value = track
+
+        val initial = if (askVideo) {
+            options.defaultVideo() ?: options.defaultAudio(preferredQuality)
+        } else {
+            remembered?.takeUnless { it.isVideo } ?: options.defaultAudio(preferredQuality)
+        }
+        _qualityPrompt.value = DownloadPrompt(
+            track = track,
+            options = options,
+            initialOption = initial,
+        )
     }
 
     fun dismissQualityPrompt() {
@@ -79,16 +115,26 @@ class DownloadRepository(
     }
 
     suspend fun confirmQuality(
-        track: Track,
-        quality: StreamQuality,
+        prompt: DownloadPrompt,
+        option: DownloadOption,
         rememberChoice: Boolean,
     ) {
         _qualityPrompt.value = null
-        if (rememberChoice) preferences.setDownloadQuality(quality)
-        enqueue(track, quality)
+        if (rememberChoice) {
+            preferences.setDownloadOption(option.id, prompt.track.sourceId)
+        }
+        enqueue(
+            track = prompt.track,
+            option = option,
+            quality = preferences.downloadQualityOnce(),
+        )
     }
 
-    suspend fun enqueue(track: Track, quality: StreamQuality? = null) {
+    suspend fun enqueue(
+        track: Track,
+        option: DownloadOption? = null,
+        quality: StreamQuality? = null,
+    ) {
         val existing = db.downloads().byId(track.id)
         if (existing?.status == DownloadEntity.STATUS_DONE && !existing.localUri.isNullOrBlank()) return
 
@@ -123,12 +169,19 @@ class DownloadRepository(
                     DownloadWorker.KEY_ARTWORK to track.artworkUri,
                     DownloadWorker.KEY_LYRICS_KEY to track.lyricsKey,
                     DownloadWorker.KEY_IS_LOCAL to track.isLocal,
+                    DownloadWorker.KEY_IS_VIDEO to track.isVideo,
+                    DownloadWorker.KEY_ARTIST_ID to track.artistId,
                     DownloadWorker.KEY_DURATION_MS to (track.durationMs ?: -1L),
                     DownloadWorker.KEY_TRACK_NUMBER to (track.trackNumber ?: -1),
                     DownloadWorker.KEY_YEAR to track.year,
                     DownloadWorker.KEY_SOURCE_ID to track.sourceId,
                     DownloadWorker.KEY_SOURCE_NAME to track.sourceName,
                     DownloadWorker.KEY_QUALITY to requestedQuality.id,
+                    DownloadWorker.KEY_OPTION_ID to option?.id,
+                    DownloadWorker.KEY_OPTION_KIND to option?.kind?.name,
+                    DownloadWorker.KEY_OPTION_CODEC to option?.codec,
+                    DownloadWorker.KEY_OPTION_BITRATE to (option?.bitrateKbps ?: -1),
+                    DownloadWorker.KEY_OPTION_HEIGHT to (option?.height ?: -1),
                 )
             )
             .setConstraints(

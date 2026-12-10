@@ -2,6 +2,7 @@ package com.expressive.music.data.source
 
 import com.expressive.music.data.model.Album
 import com.expressive.music.data.model.Artist
+import com.expressive.music.data.model.ArtistCatalog
 import com.expressive.music.data.model.Track
 import com.expressive.music.data.net.Http
 import kotlinx.coroutines.CancellationException
@@ -67,6 +68,63 @@ class SoundCloudSource : MusicSource {
             (direct + newPipe)
                 .distinctBy { it.name.lowercase().trim() }
                 .take(limit)
+        }
+
+    override suspend fun artistCatalog(artistId: String): ArtistCatalog? =
+        withContext(Dispatchers.IO) {
+            val raw = artistId.trim().takeIf { it.isNotBlank() } ?: return@withContext null
+            val clientId = soundCloudClientId() ?: return@withContext null
+            suspend fun api(path: String, limit: Int = 50): String? {
+                val url = "https://api-v2.soundcloud.com/$path".toHttpUrlOrNull()
+                    ?.newBuilder()
+                    ?.addQueryParameter("client_id", clientId)
+                    ?.addQueryParameter("limit", limit.toString())
+                    ?.addQueryParameter("app_locale", "ru")
+                    ?.build()
+                    ?.toString()
+                    ?: return null
+                return runCatching { apiBody(url) }.getOrNull()
+            }
+
+            var numericId = raw.toLongOrNull()
+            if (numericId == null) {
+                val resolveUrl = "https://api-v2.soundcloud.com/resolve".toHttpUrlOrNull()
+                    ?.newBuilder()
+                    ?.addQueryParameter("url", raw)
+                    ?.addQueryParameter("client_id", clientId)
+                    ?.build()
+                    ?.toString()
+                    ?: return@withContext null
+                val resolved = runCatching { apiBody(resolveUrl) }.getOrNull()
+                    ?.let { Http.json.parseToJsonElement(it) as? JsonObject }
+                numericId = resolved?.long("id")
+            }
+            val userId = numericId ?: return@withContext null
+
+            val user = api("users/$userId")?.let {
+                Http.json.parseToJsonElement(it) as? JsonObject
+            }
+            val tracksBody = api("users/$userId/tracks", 60)
+            val playlistsBody = api("users/$userId/playlists", 30)
+            val tracks = tracksBody
+                ?.let { Http.json.parseToJsonElement(it) as? JsonArray }
+                ?.filterIsInstance<JsonObject>()
+                ?.mapNotNull(::parseDirectTrack)
+                .orEmpty()
+            val albums = playlistsBody
+                ?.let { Http.json.parseToJsonElement(it) as? JsonArray }
+                ?.filterIsInstance<JsonObject>()
+                ?.mapNotNull(::parseDirectAlbum)
+                .orEmpty()
+            if (tracks.isEmpty() && albums.isEmpty()) return@withContext null
+            val name = user?.str("username")?.trim()?.takeIf { it.isNotBlank() }
+            val artwork = user?.str("avatar_url")?.replace("-large.", "-t500x500.")
+            ArtistCatalog(
+                name = name,
+                artworkUri = artwork,
+                tracks = tracks,
+                albums = albums,
+            )
         }
 
     override suspend fun searchAlbums(query: String, limit: Int): List<Album> =
@@ -144,6 +202,7 @@ class SoundCloudSource : MusicSource {
                 artworkUri = avatar,
                 sourceId = id,
                 sourceName = title,
+                id = item.long("id")?.toString(),
             )
         }
     }

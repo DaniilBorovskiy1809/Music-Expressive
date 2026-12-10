@@ -92,6 +92,7 @@ class PreferencesRepository(private val context: Context) {
     private val keyStreamQuality = stringPreferencesKey("stream_quality")
     private val keyDownloadQuality = stringPreferencesKey("download_quality")
     private val keyAskDownloadQuality = booleanPreferencesKey("ask_download_quality")
+    private val keyDownloadOption = stringPreferencesKey("download_option")
     private val keyParallelDownloads = booleanPreferencesKey("parallel_downloads")
     private val keyYandexToken = stringPreferencesKey("yandex_token")
     private val keyDeezerArl = stringPreferencesKey("deezer_arl")
@@ -415,6 +416,15 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    /** Последний конкретный вариант загрузки в формате `sourceId|optionId`. */
+    suspend fun setDownloadOption(optionId: String, sourceId: String) {
+        runCatching {
+            context.settingsStore.edit { prefs ->
+                prefs[keyDownloadOption] = "$sourceId|$optionId"
+            }
+        }
+    }
+
     suspend fun setParallelDownloads(enabled: Boolean) {
         runCatching {
             context.settingsStore.edit { prefs -> prefs[keyParallelDownloads] = enabled }
@@ -478,6 +488,9 @@ class PreferencesRepository(private val context: Context) {
     suspend fun downloadQualityOnce(): StreamQuality = downloadQuality.first()
 
     suspend fun askDownloadQualityOnce(): Boolean = askDownloadQuality.first()
+
+    suspend fun downloadOptionOnce(): String? =
+        runCatching { context.settingsStore.data.first()[keyDownloadOption] }.getOrNull()
 
     suspend fun parallelDownloadsOnce(): Boolean = parallelDownloads.first()
 

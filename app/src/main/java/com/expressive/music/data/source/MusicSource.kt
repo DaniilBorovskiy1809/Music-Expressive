@@ -3,6 +3,7 @@ package com.expressive.music.data.source
 import android.os.SystemClock
 import com.expressive.music.data.model.Album
 import com.expressive.music.data.model.Artist
+import com.expressive.music.data.model.ArtistCatalog
 import com.expressive.music.data.model.SearchGroup
 import com.expressive.music.data.model.Track
 import com.expressive.music.data.model.TrackKeys
@@ -41,6 +42,32 @@ interface MusicSource {
     /** Поиск исполнителей/артистов. */
     suspend fun searchArtists(query: String, limit: Int = 10): List<Artist> = emptyList()
 
+    /**
+     * Прямая загрузка артиста по его ID внутри источника: треки и альбомы
+     * через родной API, без повторного поиска по всем источникам.
+     */
+    suspend fun artistCatalog(artistId: String): ArtistCatalog? = null
+
+    /**
+     * Конкретные варианты загрузки, которые реально отдаёт источник.
+     * По умолчанию источник не предлагает выбор и скачивается напрямую.
+     */
+    suspend fun downloadOptions(
+        playbackUri: String,
+        includeVideo: Boolean = false,
+    ): DownloadOptions = DownloadOptions.EMPTY
+
+    /**
+     * Превращает lazy-ссылку источника в прямой поток для выбранного варианта.
+     * Возвращает `null`, если источник не умеет разрешать такой вариант.
+     */
+    suspend fun resolveDownload(
+        playbackUri: String,
+        option: DownloadOption?,
+        forceRefresh: Boolean = false,
+        quality: StreamQuality? = null,
+    ): String? = null
+
     /** Источник доступен прямо сейчас (например, локальные файлы без разрешения). */
     val isAvailable: Boolean get() = true
 }
@@ -66,6 +93,49 @@ class SourceRegistry(
     private val albumCache = ConcurrentHashMap<String, Album>()
 
     fun byId(id: String): MusicSource? = all.firstOrNull { it.id == id }
+
+    /**
+     * Варианты загрузки запрашиваются у владельца трека. Никаких веток
+     * `when (sourceId)` в общем коде: каждый источник сам знает свои потоки.
+     */
+    suspend fun downloadOptions(track: Track): DownloadOptions {
+        if (track.isLocal || track.playbackUri.isBlank()) return DownloadOptions.EMPTY
+        val source = byId(track.sourceId) ?: return DownloadOptions.EMPTY
+        return runCatching {
+            source.downloadOptions(track.playbackUri, includeVideo = track.isVideo)
+        }.getOrNull()?.takeUnless { it.isEmpty } ?: DownloadOptions.EMPTY
+    }
+
+    /**
+     * Разрешает выбранный источником вариант. Для старых lazy-ссылок без
+     * собственного провайдера остаётся общий мост NewPipe.
+     */
+    suspend fun resolveDownload(
+        track: Track,
+        option: DownloadOption?,
+        forceRefresh: Boolean = false,
+        quality: StreamQuality? = null,
+    ): String? {
+        if (!NewPipeBridge.isLazyUri(track.playbackUri)) return track.playbackUri
+        val source = byId(track.sourceId)
+        if (source != null) {
+            val resolved = runCatching {
+                source.resolveDownload(
+                    playbackUri = track.playbackUri,
+                    option = option,
+                    forceRefresh = forceRefresh,
+                    quality = quality,
+                )
+            }.getOrNull()
+            if (!resolved.isNullOrBlank()) return resolved
+            if (option?.isVideo == true) return null
+        }
+        return NewPipeBridge.resolvePlayableUrl(
+            lazyUri = track.playbackUri,
+            forceRefresh = forceRefresh,
+            quality = quality,
+        )
+    }
 
     fun knownAlbum(key: String): Album? = albumCache[key]
 
@@ -171,29 +241,43 @@ class SourceRegistry(
             }.awaitAll().flatten()
         }
 
-        val merged = LinkedHashMap<String, Artist>()
+        val merged = LinkedHashMap<String, MutableList<Artist>>()
         found.forEach { artist ->
             val key = TrackKeys.normalize(artist.name)
             if (key.isBlank()) return@forEach
-            val previous = merged[key]
-            if (previous == null) {
-                merged[key] = artist
+            merged.getOrPut(key) { mutableListOf() }.add(artist)
+        }
+
+        return merged.values.map { group ->
+            val first = group.first()
+            val sources = group.map { it.sourceId.trim() }.filter { it.isNotBlank() }.distinct()
+            val sourceNames = group.flatMap { it.sourceName.split(" · ") }
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .joinToString(" · ")
+            if (sources.size == 1) {
+                // Все совпадения пришли из одного источника: сохраняем его
+                // контекст даже без ID, чтобы навигация не уходила в мультипоиск.
+                first.copy(
+                    trackCount = group.maxOf { it.trackCount },
+                    artworkUri = group.firstNotNullOfOrNull { it.artworkUri },
+                    sourceId = sources.first(),
+                    sourceName = sourceNames.ifBlank { first.sourceName },
+                    id = group.map { it.id }.filterNotNull().distinct().singleOrNull(),
+                )
             } else {
-                val sourcesJoined = listOf(previous.sourceName, artist.sourceName)
-                    .flatMap { it.split(" · ") }
-                    .map { it.trim() }
-                    .filter { it.isNotBlank() }
-                    .distinct()
-                    .joinToString(" · ")
-                merged[key] = previous.copy(
-                    trackCount = maxOf(previous.trackCount, artist.trackCount),
-                    artworkUri = previous.artworkUri ?: artist.artworkUri,
-                    sourceName = sourcesJoined,
+                // Смешанный результат из нескольких источников: навигация
+                // должна остаться общей, как и сам мультипоиск.
+                first.copy(
+                    trackCount = group.maxOf { it.trackCount },
+                    artworkUri = group.firstNotNullOfOrNull { it.artworkUri },
+                    sourceId = "",
+                    sourceName = sourceNames,
+                    id = null,
                 )
             }
         }
-
-        return merged.values
             .sortedWith(
                 compareByDescending<Artist> { artistScore(it, query) }
                     .thenBy { it.name.lowercase() },
@@ -221,6 +305,26 @@ class SourceRegistry(
         return withTimeoutOrNull(timeoutMs) {
             runCatching { source.albumTracks(albumKey) }.getOrDefault(emptyList())
         }.orEmpty()
+    }
+
+    /**
+     * Прямая загрузка артиста из конкретного источника по ключу `sourceId|artistId`.
+     * `null` означает, что источник не умеет такой запрос — вызывающий код
+     * может сделать один поиск только внутри этого источника.
+     */
+    suspend fun artistCatalog(
+        artistKey: String,
+        timeoutMs: Long = 25_000,
+    ): ArtistCatalog? {
+        val separator = artistKey.indexOf('|')
+        if (separator <= 0 || separator >= artistKey.lastIndex) return null
+        val sourceId = artistKey.substring(0, separator)
+        if (sourceId == "all") return null
+        val artistId = artistKey.substring(separator + 1)
+        val source = byId(sourceId)?.takeIf(::isEnabled) ?: return null
+        return withTimeoutOrNull(timeoutMs) {
+            runCatching { source.artistCatalog(artistId) }.getOrNull()
+        }
     }
 
     private fun albumScore(album: Album, query: String): Int {

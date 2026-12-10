@@ -17,6 +17,8 @@ data class SavedTrackEntity(
     val playbackUri: String,
     val sourceId: String,
     val sourceName: String,
+    val artistId: String? = null,
+    val isVideo: Boolean = false,
     val durationMs: Long?,
     val trackNumber: Int?,
     val year: String?,

@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
@@ -67,6 +70,9 @@ import androidx.compose.ui.unit.dp
 import com.expressive.music.data.db.DownloadEntity
 import com.expressive.music.data.model.Playlist
 import com.expressive.music.data.model.Track
+import com.expressive.music.data.repo.DownloadPrompt
+import com.expressive.music.data.source.DownloadKind
+import com.expressive.music.data.source.DownloadOption
 import com.expressive.music.data.source.StreamInspector
 import com.expressive.music.data.source.StreamProbe
 import com.expressive.music.data.source.StreamQuality
@@ -769,19 +775,42 @@ fun HintBar(text: String, modifier: Modifier = Modifier) {
 }
 
 /**
- * Красивый выбор качества перед скачиванием. Показывается только для
- * источников, которые реально умеют отдавать несколько вариантов
- * (Яндекс Музыка, Monochrome/TIDAL).
+ * Выбор конкретного варианта загрузки. Для видео сначала предлагается
+ * «Аудио или видео», затем реальные кодеки/битрейты или разрешения.
  */
 @Composable
 fun DownloadQualityDialog(
-    track: Track,
-    initialQuality: StreamQuality,
+    prompt: DownloadPrompt,
     onDismiss: () -> Unit,
-    onConfirm: (StreamQuality, Boolean) -> Unit,
+    onConfirm: (DownloadOption, Boolean) -> Unit,
 ) {
-    var selected by remember(track.id, initialQuality) { mutableStateOf(initialQuality) }
+    val track = prompt.track
+    val options = prompt.options
+    val videoAvailable = options.hasVideo
+    var kind by remember(track.id) {
+        mutableStateOf(
+            if (videoAvailable && prompt.initialOption?.isVideo == true) {
+                DownloadKind.VIDEO
+            } else {
+                DownloadKind.AUDIO
+            },
+        )
+    }
+    var selectedId by remember(track.id, kind) {
+        mutableStateOf(
+            if (kind == DownloadKind.VIDEO) {
+                prompt.initialOption?.takeIf { it.isVideo }?.id ?: options.defaultVideo()?.id
+            } else {
+                prompt.initialOption?.takeUnless { it.isVideo }?.id
+                    ?: options.defaultAudio(StreamQuality.HIGH)?.id
+            },
+        )
+    }
     var rememberChoice by remember(track.id) { mutableStateOf(false) }
+
+    val visibleOptions = if (kind == DownloadKind.VIDEO) options.video else options.audio
+    val selected = visibleOptions.firstOrNull { it.id == selectedId }
+        ?: visibleOptions.firstOrNull()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -790,7 +819,7 @@ fun DownloadQualityDialog(
         title = {
             Column {
                 Text(
-                    text = "Качество загрузки",
+                    text = if (videoAvailable) "Что скачать?" else "Качество загрузки",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                 )
@@ -805,29 +834,67 @@ fun DownloadQualityDialog(
             }
         },
         text = {
-            Column {
-                StreamQuality.entries.forEach { quality ->
-                    QualityOption(
-                        quality = quality,
-                        selected = selected == quality,
-                        onClick = { selected = quality },
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                if (videoAvailable) {
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        DownloadModeCard(
+                            title = "Аудио",
+                            subtitle = "Только звук",
+                            icon = Icons.Default.GraphicEq,
+                            selected = kind == DownloadKind.AUDIO,
+                            onClick = { kind = DownloadKind.AUDIO },
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        DownloadModeCard(
+                            title = "Видео",
+                            subtitle = "Со звуком",
+                            icon = Icons.Default.OndemandVideo,
+                            selected = kind == DownloadKind.VIDEO,
+                            onClick = { kind = DownloadKind.VIDEO },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = if (kind == DownloadKind.VIDEO) {
+                            "Доступные разрешения"
+                        } else {
+                            "Доступные аудиоформаты"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                 }
 
-                if (selected == StreamQuality.LOSSLESS) {
+                if (visibleOptions.isEmpty()) {
                     Text(
-                        text = "Если Lossless недоступен, автоматически скачается HIGH.",
-                        style = MaterialTheme.typography.labelMedium,
+                        text = "Источник не сообщил доступные варианты. Будет скачано лучшее качество.",
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 2.dp),
                     )
+                } else {
+                    visibleOptions.forEach { option ->
+                        DownloadOptionRow(
+                            option = option,
+                            selected = selected?.id == option.id,
+                            onClick = { selectedId = option.id },
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
                 }
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 14.dp)
+                        .padding(top = 8.dp)
                         .clip(RoundedCornerShape(ExpressiveCorners.Large))
                         .clickable { rememberChoice = !rememberChoice }
                         .padding(horizontal = 4.dp, vertical = 6.dp),
@@ -835,12 +902,12 @@ fun DownloadQualityDialog(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Запомнить выбор",
+                            text = "Запомнить вариант",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = "Не спрашивать в следующий раз",
+                            text = "Для этого источника. Видео всё равно спросим отдельно",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -851,16 +918,21 @@ fun DownloadQualityDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(selected, rememberChoice) },
+                onClick = { selected?.let { onConfirm(it, rememberChoice) } },
+                enabled = selected != null,
                 shape = CircleShape,
             ) {
                 Icon(
-                    imageVector = Icons.Default.Download,
+                    imageVector = if (kind == DownloadKind.VIDEO) {
+                        Icons.Default.OndemandVideo
+                    } else {
+                        Icons.Default.Download
+                    },
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Скачать")
+                Text(if (kind == DownloadKind.VIDEO) "Скачать видео" else "Скачать")
             }
         },
         dismissButton = {
@@ -870,8 +942,59 @@ fun DownloadQualityDialog(
 }
 
 @Composable
-private fun QualityOption(
-    quality: StreamQuality,
+private fun DownloadModeCard(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val container = if (selected) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHighest
+    }
+    val content = if (selected) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(ExpressiveCorners.Large))
+            .background(container)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) content else MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = content,
+            )
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (selected) content.copy(alpha = 0.72f)
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun DownloadOptionRow(
+    option: DownloadOption,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
@@ -895,8 +1018,8 @@ private fun QualityOption(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            imageVector = if (quality == StreamQuality.LOSSLESS) {
-                Icons.Default.Star
+            imageVector = if (option.isVideo) {
+                Icons.Default.OndemandVideo
             } else {
                 Icons.Default.GraphicEq
             },
@@ -907,13 +1030,13 @@ private fun QualityOption(
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = quality.label,
+                text = option.label,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = content,
             )
             Text(
-                text = quality.hint,
+                text = option.hint,
                 style = MaterialTheme.typography.bodySmall,
                 color = if (selected) {
                     content.copy(alpha = 0.75f)

@@ -4,6 +4,7 @@ import android.net.Uri
 import com.expressive.music.BuildConfig
 import com.expressive.music.data.model.Album
 import com.expressive.music.data.model.Artist
+import com.expressive.music.data.model.ArtistCatalog
 import com.expressive.music.data.model.Track
 import com.expressive.music.data.net.Http
 import com.expressive.music.data.repo.PreferencesRepository
@@ -91,6 +92,22 @@ class EclipsePluginSource(
         EclipsePluginProtocol.parseSearchResponse(body, plugin, limit).artists
     }
 
+    override suspend fun artistCatalog(artistId: String): ArtistCatalog? = withContext(Dispatchers.IO) {
+        val plugin = configProvider()
+        val idValue = artistId.trim().takeIf { it.isNotBlank() } ?: return@withContext null
+        if (!plugin.hasResource("artist")) return@withContext null
+        val url = EclipsePluginProtocol.buildEndpointUrl(plugin, "artist/${Uri.encode(idValue)}")
+        val body = EclipsePluginManager.fetchBody(plugin, url)
+        val (tracks, albums) = EclipsePluginProtocol.parseArtistResponse(body, plugin)
+        if (tracks.isEmpty() && albums.isEmpty()) return@withContext null
+        ArtistCatalog(
+            artworkUri = tracks.firstNotNullOfOrNull { it.artworkUri }
+                ?: albums.firstNotNullOfOrNull { it.artworkUri },
+            tracks = tracks,
+            albums = albums,
+        )
+    }
+
     override suspend fun albumTracks(albumKey: String): List<Track> = withContext(Dispatchers.IO) {
         val plugin = configProvider()
         val albumId = albumKey.substringAfter('|', "").trim()
@@ -138,6 +155,22 @@ class EclipsePluginSource(
             )
             else -> emptyList()
         }
+    }
+
+    override suspend fun downloadOptions(
+        playbackUri: String,
+        includeVideo: Boolean,
+    ): DownloadOptions = EclipsePluginManager.downloadOptions(playbackUri)
+
+    override suspend fun resolveDownload(
+        playbackUri: String,
+        option: DownloadOption?,
+        forceRefresh: Boolean,
+        quality: StreamQuality?,
+    ): String? = if (option == null) {
+        EclipsePluginManager.resolvePlayableUrl(playbackUri, forceRefresh, quality)
+    } else {
+        EclipsePluginManager.resolveDownload(playbackUri, option, forceRefresh)
     }
 
     companion object {
@@ -351,6 +384,23 @@ class EclipsePluginManager(
         fun headersForResolvedUrl(url: String): Map<String, String> =
             urlHeaders[url].orEmpty()
 
+        /**
+         * Заголовки для Coil: если обложка лежит на хосте установленного
+         * Eclipse-плагина, добавляем закэшированный `X-Eclipse-Access`.
+         * Это чинит защищённые Eclipse-Only обложки без отдельного прокси.
+         */
+        fun cachedImageHeaders(url: String): Map<String, String> {
+            val targetHost = url.toHttpUrlOrNull()?.host ?: return emptyMap()
+            val plugin = activeInstance?._plugins?.value?.firstOrNull { candidate ->
+                candidate.baseUrl.toHttpUrlOrNull()?.host == targetHost ||
+                    candidate.manifestUrl.toHttpUrlOrNull()?.host == targetHost
+            } ?: return emptyMap()
+            val headers = headersFor(plugin, EclipseAddonAccess.cachedToken(plugin.id))
+                .toMutableMap()
+            headers["Accept"] = "image/*,*/*;q=0.8"
+            return headers
+        }
+
         private fun baseHeaders(): Map<String, String> = mapOf(
             "User-Agent" to "ExpressiveMusic/${BuildConfig.VERSION_NAME} (EclipseAddon)",
             "Accept" to "application/json",
@@ -376,6 +426,83 @@ class EclipsePluginManager(
                 note = stream.note ?: if (stream.encrypted) "Зашифрованный поток" else null,
                 resolvedUrl = stream.url,
             )
+        }
+
+        private suspend fun streamEndpoints(lazyUri: String): Pair<EclipsePluginConfig, List<String>> {
+            val (pluginId, trackId, isrc) = EclipsePluginProtocol.parseLazyTrackUri(lazyUri)
+                ?: throw IllegalStateException("Некорректная ссылка Eclipse")
+            val plugin = activeInstance?.pluginById(pluginId)
+                ?: throw IllegalStateException("Плагин Eclipse «$pluginId» не установлен")
+            val queryParams = plugin.userSettings.filterValues { it.isNotBlank() }
+            val endpoints = buildList {
+                add(EclipsePluginProtocol.buildEndpointUrl(plugin, "stream/${Uri.encode(trackId)}", queryParams))
+                add(EclipsePluginProtocol.buildEndpointUrl(plugin, "stream/track/${Uri.encode(trackId)}.json", queryParams))
+                if (!isrc.isNullOrBlank() && plugin.hasResource("resolve-isrc")) {
+                    add(
+                        EclipsePluginProtocol.buildEndpointUrl(
+                            plugin,
+                            "resolve-isrc",
+                            queryParams + ("isrc" to isrc),
+                        ),
+                    )
+                }
+            }
+            return plugin to endpoints
+        }
+
+        private suspend fun fetchStreamOptions(lazyUri: String): List<EclipseResolvedStream> {
+            val (plugin, endpoints) = streamEndpoints(lazyUri)
+            for (endpoint in endpoints) {
+                val options = runCatching {
+                    EclipsePluginProtocol.parseStreamOptions(fetchBody(plugin, endpoint))
+                }.getOrNull().orEmpty()
+                if (options.isNotEmpty()) return options
+            }
+            return emptyList()
+        }
+
+        suspend fun downloadOptions(lazyUri: String): DownloadOptions = withContext(Dispatchers.IO) {
+            val streams = fetchStreamOptions(lazyUri)
+            val options = streams.mapIndexedNotNull { index, stream ->
+                val codec = stream.codec?.takeIf { it.isNotBlank() }
+                val bitrate = stream.bitrateKbps?.takeIf { it > 0 }
+                DownloadOption(
+                    id = "audio:eclipse:$index",
+                    kind = DownloadKind.AUDIO,
+                    label = buildString {
+                        append(codec ?: "Поток ${index + 1}")
+                        if (bitrate != null) append(" · $bitrate kbps")
+                        stream.sampleRateHz?.takeIf { it > 0 }?.let { append(" · ${it / 1000} kHz") }
+                    },
+                    hint = stream.note ?: "Вариант, который отдаёт плагин Eclipse",
+                    codec = codec,
+                    bitrateKbps = bitrate,
+                )
+            }.distinctBy { "${it.codec}:${it.bitrateKbps}:${it.label}" }
+            DownloadOptions(
+                audio = options,
+                // Если плагин явно помечает видеопоток, его можно предложить
+                // отдельно; сейчас протокол Eclipse отдаёт аудио-стримы.
+                video = emptyList(),
+            )
+        }
+
+        suspend fun resolveDownload(
+            lazyUri: String,
+            option: DownloadOption,
+            forceRefresh: Boolean = false,
+        ): String? {
+            val index = option.id.substringAfterLast(':').toIntOrNull()
+                ?: return resolvePlayableUrl(lazyUri, forceRefresh, null)
+            val streams = fetchStreamOptions(lazyUri)
+            val chosen = streams.getOrNull(index) ?: streams.firstOrNull { stream ->
+                stream.codec?.equals(option.codec, ignoreCase = true) == true &&
+                    stream.bitrateKbps == option.bitrateKbps
+            } ?: streams.firstOrNull()
+            if (chosen != null && chosen.headers.isNotEmpty()) {
+                urlHeaders[chosen.url] = chosen.headers
+            }
+            return chosen?.url
         }
 
         private suspend fun resolveStream(

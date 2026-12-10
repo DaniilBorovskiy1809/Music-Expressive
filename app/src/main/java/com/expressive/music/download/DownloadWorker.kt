@@ -16,9 +16,13 @@ import androidx.work.workDataOf
 import com.expressive.music.MusicApp
 import com.expressive.music.data.db.DownloadEntity
 import com.expressive.music.data.db.SavedTrackEntity
+import com.expressive.music.data.model.Track
 import com.expressive.music.data.net.Http
+import com.expressive.music.data.source.DownloadKind
+import com.expressive.music.data.source.DownloadOption
 import com.expressive.music.data.source.EclipsePluginManager
 import com.expressive.music.data.source.NewPipeBridge
+import com.expressive.music.data.source.SourceRegistry
 import com.expressive.music.data.source.StreamQuality
 import com.expressive.music.playback.DeezerDataSource
 import kotlinx.coroutines.CancellationException
@@ -70,7 +74,31 @@ class DownloadWorker(
         val year = inputData.getString(KEY_YEAR)
         val sourceId = inputData.getString(KEY_SOURCE_ID) ?: "downloads"
         val sourceName = inputData.getString(KEY_SOURCE_NAME) ?: "Загрузки"
+        val artistId = inputData.getString(KEY_ARTIST_ID)
         val downloadQuality = StreamQuality.fromId(inputData.getString(KEY_QUALITY))
+        val optionKind = runCatching {
+            DownloadKind.valueOf(inputData.getString(KEY_OPTION_KIND).orEmpty())
+        }.getOrDefault(DownloadKind.AUDIO)
+        val optionId = inputData.getString(KEY_OPTION_ID)
+        val optionCodec = inputData.getString(KEY_OPTION_CODEC)
+        val optionBitrate = inputData.getInt(KEY_OPTION_BITRATE, -1).takeIf { it > 0 }
+        val optionHeight = inputData.getInt(KEY_OPTION_HEIGHT, -1).takeIf { it > 0 }
+        val selectedOption = optionId?.takeIf { it.isNotBlank() }?.let { id ->
+            DownloadOption(
+                id = id,
+                kind = optionKind,
+                label = "",
+                hint = "",
+                codec = optionCodec,
+                bitrateKbps = optionBitrate,
+                height = optionHeight,
+            )
+        }
+        // Если пользователь выбрал аудио для видеоклипа, файл должен лечь
+        // в Music, а не в Movies. Флаг трека используется только как резерв,
+        // когда источник не прислал ни одного варианта.
+        val isVideo = selectedOption?.isVideo
+            ?: inputData.getBoolean(KEY_IS_VIDEO, false)
         val downloadFolder = container.preferences.downloadFolderOnce()
             .trim()
             .ifBlank { "Expressive" }
@@ -91,7 +119,18 @@ class DownloadWorker(
                 return@withContext Result.success()
             }
 
-            var resolvedUrl = resolveUrl(url, forceRefresh = false, quality = downloadQuality)
+            var resolvedUrl = resolveUrl(
+                url = url,
+                forceRefresh = false,
+                quality = downloadQuality,
+                option = selectedOption,
+                sourceId = sourceId,
+                isVideo = isVideo,
+                trackId = trackId,
+                title = title,
+                artist = artist,
+                registry = container.registry,
+            )
 
             // Deezer отдаёт BF_CBC_STRIPE-поток. Скачиваем через тот же
             // расшифровывающий DataSource, что и плеер, иначе файл будет битым.
@@ -109,8 +148,10 @@ class DownloadWorker(
                         ?.substringBefore(';')
                         ?.trim()
                         ?.lowercase()
-                    val extension = extensionFor(resolvedUrl, mime ?: "audio/mpeg")
-                    target = createTargetUri(title, artist, album, mime, extension, downloadFolder)
+                    val extension = extensionFor(resolvedUrl, mime ?: "audio/mpeg", isVideo = false)
+                    target = createTargetUri(
+                        title, artist, album, mime, extension, downloadFolder, isVideo = false,
+                    )
                         ?: throw IOException("Не удалось создать файл для сохранения")
                     val outputTarget = target ?: throw IOException("Не удалось создать файл для сохранения")
 
@@ -149,14 +190,19 @@ class DownloadWorker(
 
                     if (written <= 0L) throw IOException("Получен пустой аудиофайл")
                     if (isStopped || !isActive) throw CancellationException("Загрузка отменена")
-                    markReady(outputTarget)
+                    markReady(outputTarget, isVideo = false)
 
                     val now = System.currentTimeMillis()
                     downloads.updateProgress(trackId, 100, now)
                     downloads.updateResult(trackId, DownloadEntity.STATUS_DONE, outputTarget.toString(), now)
                     val existingSaved = container.database.savedTracks().byId(trackId)
                     container.database.savedTracks().upsert(
-                        existingSaved?.copy(playbackUri = url, isLocal = true)
+                        existingSaved?.copy(
+                            playbackUri = url,
+                            isLocal = true,
+                            artistId = artistId,
+                            isVideo = false,
+                        )
                             ?: SavedTrackEntity(
                                 id = trackId,
                                 title = title,
@@ -167,6 +213,8 @@ class DownloadWorker(
                                 playbackUri = url,
                                 sourceId = sourceId,
                                 sourceName = sourceName,
+                                artistId = artistId,
+                                isVideo = false,
                                 durationMs = durationMs,
                                 trackNumber = trackNumber,
                                 year = year,
@@ -194,7 +242,18 @@ class DownloadWorker(
             // Если кэшированная ссылка YouTube/SoundCloud/Tidal протухла (403/410) — переполучаем свежую
             if (!response.isSuccessful && response.code in listOf(403, 410) && NewPipeBridge.isLazyUri(url)) {
                 response.close()
-                resolvedUrl = resolveUrl(url, forceRefresh = true, quality = downloadQuality)
+                resolvedUrl = resolveUrl(
+                    url = url,
+                    forceRefresh = true,
+                    quality = downloadQuality,
+                    option = selectedOption,
+                    sourceId = sourceId,
+                    isVideo = isVideo,
+                    trackId = trackId,
+                    title = title,
+                    artist = artist,
+                    registry = container.registry,
+                )
                 response = executeDownload(resolvedUrl)
             }
 
@@ -203,9 +262,11 @@ class DownloadWorker(
                 val body = resp.body ?: throw IOException("Пустой ответ сервера")
                 val total = body.contentLength().takeIf { it > 0 } ?: 0L
                 val mime = resp.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase()
-                val extension = extensionFor(resolvedUrl, mime)
+                val extension = extensionFor(resolvedUrl, mime, isVideo)
 
-                target = createTargetUri(title, artist, album, mime, extension, downloadFolder)
+                target = createTargetUri(
+                    title, artist, album, mime, extension, downloadFolder, isVideo,
+                )
                     ?: throw IOException("Не удалось создать файл для сохранения")
                 val outputTarget = target ?: throw IOException("Не удалось создать файл для сохранения")
 
@@ -240,7 +301,7 @@ class DownloadWorker(
 
                 if (written <= 0L) throw IOException("Получен пустой аудиофайл")
                 if (isStopped || !isActive) throw CancellationException("Загрузка отменена")
-                markReady(outputTarget)
+                markReady(outputTarget, isVideo)
 
                 val now = System.currentTimeMillis()
                 downloads.updateProgress(trackId, 100, now)
@@ -254,6 +315,8 @@ class DownloadWorker(
                     existingSaved?.copy(
                         playbackUri = url,
                         isLocal = true,
+                        artistId = artistId,
+                        isVideo = isVideo,
                     ) ?: SavedTrackEntity(
                         id = trackId,
                         title = title,
@@ -264,6 +327,8 @@ class DownloadWorker(
                         playbackUri = url,
                         sourceId = sourceId,
                         sourceName = sourceName,
+                        artistId = artistId,
+                        isVideo = isVideo,
                         durationMs = durationMs,
                         trackNumber = trackNumber,
                         year = year,
@@ -326,10 +391,31 @@ class DownloadWorker(
         url: String,
         forceRefresh: Boolean,
         quality: StreamQuality,
+        option: DownloadOption?,
+        sourceId: String,
+        isVideo: Boolean,
+        trackId: String,
+        title: String,
+        artist: String,
+        registry: SourceRegistry,
     ): String {
         if (!NewPipeBridge.isLazyUri(url)) return url
-        return NewPipeBridge.resolvePlayableUrl(url, forceRefresh = forceRefresh, quality = quality)
-            ?: throw IOException("Не удалось получить ссылку на аудиопоток")
+        val track = Track(
+            id = trackId,
+            title = title,
+            artist = artist,
+            playbackUri = url,
+            sourceId = sourceId,
+            isVideo = isVideo,
+        )
+        return registry.resolveDownload(
+            track = track,
+            option = option,
+            forceRefresh = forceRefresh,
+            quality = quality,
+        ) ?: throw IOException(
+            if (isVideo) "Не удалось получить выбранное видео" else "Не удалось получить аудиопоток",
+        )
     }
 
     private fun executeDownload(resolvedUrl: String): Response {
@@ -360,15 +446,17 @@ class DownloadWorker(
         mime: String?,
         extension: String,
         folder: String,
+        isVideo: Boolean,
     ): Uri? {
         val mediaStoreUri = runCatching {
-            insertMediaStorePending(title, artist, album, mime, extension, folder)
+            insertMediaStorePending(title, artist, album, mime, extension, folder, isVideo)
         }.getOrNull()
         if (mediaStoreUri != null) return mediaStoreUri
 
-        // Резервное сохранение в приватную директорию Music/<папка> приложения (всегда работает без разрешений)
+        // Резервное сохранение в приватную директорию Music/Movies приложения
+        // (всегда работает без разрешений).
         return runCatching {
-            createAppPrivateFileUri(title, extension, folder)
+            createAppPrivateFileUri(title, extension, folder, isVideo)
         }.getOrNull()
     }
 
@@ -379,45 +467,65 @@ class DownloadWorker(
         mime: String?,
         extension: String,
         folder: String,
+        isVideo: Boolean,
     ): Uri? {
         val resolver = applicationContext.contentResolver
         val safeTitle = sanitizeName(title)
         val fileName = "$safeTitle.$extension"
-        val mimeType = mime?.takeIf { it.startsWith("audio/") } ?: guessMime(extension)
+        val mimeType = mime?.takeIf {
+            if (isVideo) it.startsWith("video/") else it.startsWith("audio/")
+        } ?: guessMime(extension, isVideo)
+        val directory = if (isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_MUSIC
 
         return if (Build.VERSION.SDK_INT >= 29) {
+            val collection = if (isVideo) {
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            } else {
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            }
             val values = ContentValues().apply {
-                put(MediaStore.Audio.Media.DISPLAY_NAME, fileName)
-                put(MediaStore.Audio.Media.MIME_TYPE, mimeType)
-                put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/$folder")
-                put(MediaStore.Audio.Media.IS_PENDING, 1)
-                put(MediaStore.Audio.Media.TITLE, safeTitle)
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "$directory/$folder")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+                put(MediaStore.MediaColumns.TITLE, safeTitle)
                 put(MediaStore.Audio.Media.ARTIST, artist.ifBlank { "Неизвестный исполнитель" })
                 put(MediaStore.Audio.Media.ALBUM, album ?: "Expressive Music")
             }
-            resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+            resolver.insert(collection, values)
         } else {
             val dir = File(
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
+                Environment.getExternalStoragePublicDirectory(directory),
                 folder,
             )
             if (!dir.exists() && !dir.mkdirs()) return null
             var file = File(dir, fileName)
             var index = 1
             while (file.exists()) file = File(dir, "$safeTitle ($index).$extension").also { index++ }
+            val collection = if (isVideo) {
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            } else {
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            }
             val values = ContentValues().apply {
-                put(MediaStore.Audio.Media.DATA, file.absolutePath)
-                put(MediaStore.Audio.Media.MIME_TYPE, mimeType)
-                put(MediaStore.Audio.Media.TITLE, safeTitle)
+                put(MediaStore.MediaColumns.DATA, file.absolutePath)
+                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                put(MediaStore.MediaColumns.TITLE, safeTitle)
                 put(MediaStore.Audio.Media.ARTIST, artist.ifBlank { "Неизвестный исполнитель" })
                 put(MediaStore.Audio.Media.ALBUM, album ?: "Expressive Music")
             }
-            resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+            resolver.insert(collection, values)
         }
     }
 
-    private fun createAppPrivateFileUri(title: String, extension: String, folder: String): Uri {
-        val baseDir = applicationContext.getExternalFilesDir(Environment.DIRECTORY_MUSIC)
+    private fun createAppPrivateFileUri(
+        title: String,
+        extension: String,
+        folder: String,
+        isVideo: Boolean,
+    ): Uri {
+        val directory = if (isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_MUSIC
+        val baseDir = applicationContext.getExternalFilesDir(directory)
             ?: applicationContext.filesDir
         val dir = File(baseDir, folder)
         if (!dir.exists()) dir.mkdirs()
@@ -438,9 +546,9 @@ class DownloadWorker(
             applicationContext.contentResolver.openOutputStream(uri, "w")
         }
 
-    private fun markReady(uri: Uri) {
+    private fun markReady(uri: Uri, isVideo: Boolean) {
         if (uri.scheme != "file" && Build.VERSION.SDK_INT >= 29) {
-            val values = ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }
+            val values = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
             runCatching {
                 applicationContext.contentResolver.update(uri, values, null, null)
             }
@@ -472,39 +580,80 @@ class DownloadWorker(
         const val KEY_YEAR = "year"
         const val KEY_SOURCE_ID = "source_id"
         const val KEY_SOURCE_NAME = "source_name"
+        const val KEY_ARTIST_ID = "artist_id"
+        const val KEY_IS_VIDEO = "is_video"
         const val KEY_QUALITY = "quality"
+        const val KEY_OPTION_ID = "option_id"
+        const val KEY_OPTION_KIND = "option_kind"
+        const val KEY_OPTION_CODEC = "option_codec"
+        const val KEY_OPTION_BITRATE = "option_bitrate"
+        const val KEY_OPTION_HEIGHT = "option_height"
         const val KEY_PROGRESS = "progress"
         const val KEY_TOTAL = "total"
 
         internal fun sanitizeName(title: String): String =
             title.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().take(80).ifBlank { "track" }
 
-        internal fun extensionFor(resolvedUrl: String, mime: String?): String {
+        internal fun extensionFor(
+            resolvedUrl: String,
+            mime: String?,
+            isVideo: Boolean = false,
+        ): String {
+            if (isVideo) {
+                val videoByMime = when (mime) {
+                    "video/mp4" -> "mp4"
+                    "video/webm" -> "webm"
+                    "video/x-matroska", "video/mkv" -> "mkv"
+                    "video/quicktime" -> "mov"
+                    else -> null
+                }
+                if (videoByMime != null) return videoByMime
+                val fromVideoUrl = resolvedUrl.substringBefore('#').substringBefore('?')
+                    .substringAfterLast('.', "").lowercase()
+                return if (fromVideoUrl in setOf("mp4", "webm", "mkv", "mov")) {
+                    fromVideoUrl
+                } else {
+                    "mp4"
+                }
+            }
+
             val byMime = when (mime) {
                 "audio/mpeg", "audio/mp3" -> "mp3"
-                "audio/mp4", "audio/aac", "audio/x-m4a", "video/mp4" -> "m4a"
+                "audio/mp4", "audio/aac", "audio/x-m4a" -> "m4a"
                 "audio/ogg", "application/ogg", "audio/opus" -> "ogg"
                 "audio/flac", "audio/x-flac" -> "flac"
                 "audio/wav", "audio/x-wav" -> "wav"
-                "audio/webm", "video/webm" -> "webm"
+                "audio/webm" -> "webm"
                 else -> null
             }
             if (byMime != null) return byMime
 
             val fromUrl = resolvedUrl.substringBefore('#').substringBefore('?')
                 .substringAfterLast('.', "").lowercase()
-            if (fromUrl in setOf("mp3", "m4a", "aac", "ogg", "opus", "flac", "wav", "webm")) return fromUrl
+            if (fromUrl in setOf("mp3", "m4a", "aac", "ogg", "opus", "flac", "wav", "webm")) {
+                return fromUrl
+            }
             return "m4a"
         }
 
-        internal fun guessMime(extension: String): String = when (extension) {
-            "mp3" -> "audio/mpeg"
-            "m4a", "aac", "mp4" -> "audio/mp4"
-            "ogg", "oga", "opus" -> "audio/ogg"
-            "flac" -> "audio/flac"
-            "wav" -> "audio/wav"
-            "webm" -> "audio/webm"
-            else -> "audio/mp4"
+        internal fun guessMime(extension: String, isVideo: Boolean = false): String {
+            if (isVideo) {
+                return when (extension) {
+                    "webm" -> "video/webm"
+                    "mkv" -> "video/x-matroska"
+                    "mov" -> "video/quicktime"
+                    else -> "video/mp4"
+                }
+            }
+            return when (extension) {
+                "mp3" -> "audio/mpeg"
+                "m4a", "aac" -> "audio/mp4"
+                "ogg", "oga", "opus" -> "audio/ogg"
+                "flac" -> "audio/flac"
+                "wav" -> "audio/wav"
+                "webm" -> "audio/webm"
+                else -> "audio/mp4"
+            }
         }
     }
 }

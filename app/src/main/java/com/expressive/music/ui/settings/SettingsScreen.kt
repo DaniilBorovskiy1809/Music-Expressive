@@ -997,23 +997,14 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Для Яндекс Музыки, Deezer и TIDAL/Monochrome",
+                            text = "Перед загрузкой показываем реальные варианты источника: " +
+                                "MP3 320, FLAC, AAC и конкретные разрешения видео.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            StreamQuality.entries.forEach { quality ->
-                                Chip(
-                                    label = quality.label,
-                                    selected = state.downloadQuality == quality,
-                                    onClick = { viewModel.setDownloadQuality(quality) },
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = state.downloadQuality.hint,
+                            text = "Для видео приложение отдельно спросит: скачать звук или видеозапись со звуком.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

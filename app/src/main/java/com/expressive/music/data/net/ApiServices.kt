@@ -43,6 +43,27 @@ interface DeezerApi {
         @Query("limit") limit: Int = 25,
     ): JsonObject
 
+    @GET("search/artist")
+    suspend fun searchArtists(
+        @Query("q") query: String,
+        @Query("limit") limit: Int = 25,
+    ): JsonObject
+
+    @GET("artist/{id}")
+    suspend fun artist(@Path("id") id: String): JsonObject
+
+    @GET("artist/{id}/top")
+    suspend fun artistTop(
+        @Path("id") id: String,
+        @Query("limit") limit: Int = 50,
+    ): JsonObject
+
+    @GET("artist/{id}/albums")
+    suspend fun artistAlbums(
+        @Path("id") id: String,
+        @Query("limit") limit: Int = 50,
+    ): JsonObject
+
     @GET("album/{id}")
     suspend fun album(@Path("id") id: String): JsonObject
 

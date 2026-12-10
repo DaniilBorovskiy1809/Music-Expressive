@@ -311,6 +311,9 @@ class LocalSource(
                         name = items.first().artist,
                         trackCount = items.size,
                         artworkUri = items.firstNotNullOfOrNull { it.artworkUri },
+                        sourceId = "local",
+                        sourceName = "Устройство",
+                        id = TrackKeys.normalize(items.first().artist),
                     )
                 }
                 .sortedBy { it.name.lowercase() }

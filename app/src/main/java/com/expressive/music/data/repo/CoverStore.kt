@@ -4,6 +4,7 @@ import android.content.Context
 import com.expressive.music.data.db.CoverDao
 import com.expressive.music.data.db.CoverEntity
 import com.expressive.music.data.net.Http
+import com.expressive.music.data.source.EclipsePluginManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -29,7 +30,10 @@ class CoverStore(
         coverDao.byKey(key)?.path?.takeIf { File(it).exists() }?.let { return@withContext it }
 
         runCatching {
-            val bytes = Http.bytes(url)
+            val bytes = Http.bytes(
+                url,
+                headers = EclipsePluginManager.cachedImageHeaders(url),
+            )
             if (bytes.isEmpty()) return@runCatching null
             val file = File(coverDir, "${Integer.toHexString(key.hashCode())}.jpg")
             file.writeBytes(bytes)

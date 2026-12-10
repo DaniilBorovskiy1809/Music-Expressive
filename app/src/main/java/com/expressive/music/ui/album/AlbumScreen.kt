@@ -62,7 +62,7 @@ import kotlinx.coroutines.launch
 fun AlbumScreen(
     albumKey: String,
     onBack: () -> Unit,
-    onArtistClick: (String) -> Unit = {},
+    onArtistClick: (Album) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: AlbumViewModel = viewModel(),
 ) {
@@ -125,7 +125,7 @@ fun AlbumScreen(
                     onShuffle = { viewModel.play(0, shuffle = true) },
                     onArtistClick = {
                         if (album.artist.isNotBlank() && album.artist != "—") {
-                            onArtistClick(album.artist)
+                            onArtistClick(album)
                         }
                     },
                 )

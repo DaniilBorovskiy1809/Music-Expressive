@@ -2,6 +2,8 @@ package com.expressive.music.data.source
 
 import android.net.Uri
 import com.expressive.music.data.model.Album
+import com.expressive.music.data.model.Artist
+import com.expressive.music.data.model.ArtistCatalog
 import com.expressive.music.data.model.Track
 import com.expressive.music.data.net.ApiServices
 import com.expressive.music.data.net.garr
@@ -14,6 +16,8 @@ import com.expressive.music.data.net.gstr
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
@@ -52,23 +56,59 @@ class DeezerSource : MusicSource {
             val root = runCatching {
                 ApiServices.deezer.searchAlbums(query, limit.coerceIn(1, 50))
             }.getOrNull() ?: return@withContext emptyList()
-            root.garr("data")?.gobjects().orEmpty().mapNotNull { album ->
-                val albumId = album.gstr("id")?.takeIf { it.isNotBlank() }
-                    ?: return@mapNotNull null
-                val title = album.gstr("title")?.takeIf { it.isNotBlank() }
-                    ?: return@mapNotNull null
-                Album(
-                    key = "$SOURCE_ID|$albumId",
-                    title = title,
-                    artist = album.gobj("artist")?.gstr("name")
-                        ?.takeIf { it.isNotBlank() } ?: "Deezer",
-                    artworkUri = album.gstr("cover_xl")
-                        ?.ifBlank { album?.gstr("cover_big").orEmpty() }
-                        ?.ifBlank { album?.gstr("cover_medium").orEmpty() }
-                        ?.takeIf { it.isNotBlank() },
-                    trackCount = album.gint("nb_tracks") ?: 0,
-                    sourceId = SOURCE_ID,
-                    sourceName = SOURCE_TITLE,
+            root.garr("data")?.gobjects().orEmpty().mapNotNull(::parseAlbum)
+        }
+
+    override suspend fun searchArtists(query: String, limit: Int): List<Artist> =
+        withContext(Dispatchers.IO) {
+            if (query.isBlank()) return@withContext emptyList()
+            val root = runCatching {
+                ApiServices.deezer.searchArtists(query, limit.coerceIn(1, 50))
+            }.getOrNull() ?: return@withContext emptyList()
+            root.garr("data")?.gobjects().orEmpty().mapNotNull(::parseArtist)
+        }
+
+    override suspend fun artistCatalog(artistId: String): ArtistCatalog? =
+        withContext(Dispatchers.IO) {
+            val id = artistId.trim().takeIf { it.isNotBlank() } ?: return@withContext null
+            coroutineScope {
+                val artistTask = async {
+                    runCatching { ApiServices.deezer.artist(id) }.getOrNull()
+                }
+                val topTask = async {
+                    runCatching { ApiServices.deezer.artistTop(id, 50) }.getOrNull()
+                }
+                val albumsTask = async {
+                    runCatching { ApiServices.deezer.artistAlbums(id, 50) }.getOrNull()
+                }
+                val artist = artistTask.await()
+                val name = artist?.gstr("name")?.takeIf { it.isNotBlank() }
+                val artwork = artist?.gstr("picture_xl")
+                    ?.ifBlank { artist.gstr("picture_big").orEmpty() }
+                    ?.ifBlank { artist.gstr("picture_medium").orEmpty() }
+                    ?.takeIf { it.isNotBlank() }
+                val tracks = topTask.await()
+                    ?.garr("data")
+                    ?.gobjects()
+                    .orEmpty()
+                    .mapNotNull(::parseTrack)
+                    .map { track ->
+                        track.copy(
+                            artist = track.artist.ifBlank { name.orEmpty() },
+                            artworkUri = track.artworkUri ?: artwork,
+                        )
+                    }
+                val albums = albumsTask.await()
+                    ?.garr("data")
+                    ?.gobjects()
+                    .orEmpty()
+                    .mapNotNull(::parseAlbum)
+                if (tracks.isEmpty() && albums.isEmpty()) return@coroutineScope null
+                ArtistCatalog(
+                    name = name,
+                    artworkUri = artwork,
+                    tracks = tracks,
+                    albums = albums,
                 )
             }
         }
@@ -106,6 +146,43 @@ class DeezerSource : MusicSource {
         parseTrack(item)?.let(::listOf).orEmpty()
     }
 
+    private fun parseArtist(item: JsonObject): Artist? {
+        val id = item.gstr("id")?.takeIf { it.isNotBlank() } ?: return null
+        val name = item.gstr("name")?.takeIf { it.isNotBlank() } ?: return null
+        val artwork = item.gstr("picture_xl")
+            ?.ifBlank { item.gstr("picture_big").orEmpty() }
+            ?.ifBlank { item.gstr("picture_medium").orEmpty() }
+            ?.takeIf { it.isNotBlank() }
+        return Artist(
+            name = name,
+            trackCount = item.gint("nb_album") ?: 0,
+            artworkUri = artwork,
+            sourceId = SOURCE_ID,
+            sourceName = SOURCE_TITLE,
+            id = id,
+        )
+    }
+
+    private fun parseAlbum(album: JsonObject): Album? {
+        val albumId = album.gstr("id")?.takeIf { it.isNotBlank() }
+            ?: return null
+        val title = album.gstr("title")?.takeIf { it.isNotBlank() }
+            ?: return null
+        return Album(
+            key = "$SOURCE_ID|$albumId",
+            title = title,
+            artist = album.gobj("artist")?.gstr("name")
+                ?.takeIf { it.isNotBlank() } ?: SOURCE_TITLE,
+            artworkUri = album.gstr("cover_xl")
+                ?.ifBlank { album.gstr("cover_big").orEmpty() }
+                ?.ifBlank { album.gstr("cover_medium").orEmpty() }
+                ?.takeIf { it.isNotBlank() },
+            trackCount = album.gint("nb_tracks") ?: 0,
+            sourceId = SOURCE_ID,
+            sourceName = SOURCE_TITLE,
+        )
+    }
+
     private fun parseTrack(track: JsonObject): Track? {
         val id = track.gstr("id")?.takeIf { it.isNotBlank() } ?: return null
         if (track.keySet().contains("readable") && track.gbool("readable") == false) return null
@@ -128,6 +205,8 @@ class DeezerSource : MusicSource {
             playbackUri = PREFIX + id,
             sourceId = SOURCE_ID,
             sourceName = SOURCE_TITLE,
+            artistId = album?.gobj("artist")?.gstr("id")
+                ?: track.gobj("artist")?.gstr("id"),
         )
     }
 
@@ -286,11 +365,60 @@ class DeezerSource : MusicSource {
         null
     }
 
+    private suspend fun resolveFormatInternal(
+        lazyUri: String,
+        format: String,
+        forceRefresh: Boolean,
+    ): ResolvedStream? = withContext(Dispatchers.IO) {
+        if (!lazyUri.startsWith(PREFIX)) return@withContext null
+        val trackId = lazyUri.removePrefix(PREFIX).substringBefore('#').trim()
+        if (trackId.isBlank()) return@withContext null
+        if (forceRefresh) tokenCache.remove(trackId)
+        val arl = DeezerSession.arl?.trim()?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("Войдите в Deezer, чтобы скачивать полные треки")
+        val session = login(arl)
+        val token = loadTrackToken(session, trackId, arl)
+        val stream = resolveMediaUrl(session, token, format)
+        val encrypted = stream.contains("/mobile/") || stream.contains("/media/")
+        ResolvedStream(
+            url = if (encrypted) "$stream#deezer=$trackId" else stream,
+            codec = if (format == "FLAC") "FLAC" else "MP3",
+            bitrateKbps = when (format) {
+                "FLAC" -> 1_411
+                "MP3_320" -> 320
+                else -> 128
+            },
+            encrypted = encrypted,
+        )
+    }
+
     private fun browserHeaders(): Map<String, String> = mapOf(
         "User-Agent" to BROWSER_USER_AGENT,
         "Accept" to "application/json",
         "Accept-Language" to "ru,en;q=0.8",
     )
+
+    override suspend fun downloadOptions(
+        playbackUri: String,
+        includeVideo: Boolean,
+    ): DownloadOptions = DeezerSource.downloadOptions()
+
+    override suspend fun resolveDownload(
+        playbackUri: String,
+        option: DownloadOption?,
+        forceRefresh: Boolean,
+        quality: StreamQuality?,
+    ): String? {
+        if (option == null) {
+            return resolveStreamInternal(playbackUri, forceRefresh, quality)?.url
+        }
+        val format = when {
+            option.codec?.contains("flac", ignoreCase = true) == true -> "FLAC"
+            option.bitrateKbps != null && option.bitrateKbps <= 128 -> "MP3_128"
+            else -> "MP3_320"
+        }
+        return resolveFormatInternal(playbackUri, format, forceRefresh)?.url
+    }
 
     companion object {
         const val SOURCE_ID = "deezer"
@@ -330,6 +458,48 @@ class DeezerSource : MusicSource {
                 note = if (stream.encrypted) "Зашифрованный BF_CBC_STRIPE поток" else null,
                 resolvedUrl = stream.url,
             )
+        }
+
+        suspend fun downloadOptions(): DownloadOptions = DownloadOptions(
+            audio = listOf(
+                DownloadOption(
+                    id = "audio:deezer:flac",
+                    kind = DownloadKind.AUDIO,
+                    label = "FLAC · Lossless",
+                    hint = "Без потерь · доступно при наличии FLAC в аккаунте Deezer",
+                    codec = "FLAC",
+                ),
+                DownloadOption(
+                    id = "audio:deezer:mp3:320",
+                    kind = DownloadKind.AUDIO,
+                    label = "MP3 · 320 kbps",
+                    hint = "Максимальное качество MP3",
+                    codec = "MP3",
+                    bitrateKbps = 320,
+                ),
+                DownloadOption(
+                    id = "audio:deezer:mp3:128",
+                    kind = DownloadKind.AUDIO,
+                    label = "MP3 · 128 kbps",
+                    hint = "Компактный файл, экономит место",
+                    codec = "MP3",
+                    bitrateKbps = 128,
+                ),
+            ),
+        )
+
+        suspend fun resolveDownload(
+            lazyUri: String,
+            codec: String?,
+            bitrateKbps: Int?,
+            forceRefresh: Boolean = false,
+        ): String? {
+            val format = when {
+                codec?.contains("flac", ignoreCase = true) == true -> "FLAC"
+                bitrateKbps != null && bitrateKbps <= 128 -> "MP3_128"
+                else -> "MP3_320"
+            }
+            return shared.resolveFormatInternal(lazyUri, format, forceRefresh)?.url
         }
     }
 }
