@@ -36,7 +36,7 @@ class EclipsePluginSource(
         val plugin = configProvider()
         if (query.isBlank() || !plugin.hasResource("search")) return@withContext emptyList()
         val url = EclipsePluginProtocol.buildEndpointUrl(plugin, "search", mapOf("q" to query.trim()))
-        val body = Http.bodyString(url, EclipsePluginManager.headersFor(plugin))
+        val body = EclipsePluginManager.fetchBody(plugin, url)
         val bundle = EclipsePluginProtocol.parseSearchResponse(body, plugin, limit)
         bundle.notice?.let { note ->
             SearchDiagnostics.record(
@@ -68,7 +68,7 @@ class EclipsePluginSource(
             "search",
             mapOf("q" to query.trim(), "type" to "album"),
         )
-        val body = Http.bodyString(url, EclipsePluginManager.headersFor(plugin))
+        val body = EclipsePluginManager.fetchBody(plugin, url)
         EclipsePluginProtocol.parseSearchResponse(body, plugin, limit).albums
     }
 
@@ -87,7 +87,7 @@ class EclipsePluginSource(
             "search",
             mapOf("q" to query.trim(), "type" to "artist"),
         )
-        val body = Http.bodyString(url, EclipsePluginManager.headersFor(plugin))
+        val body = EclipsePluginManager.fetchBody(plugin, url)
         EclipsePluginProtocol.parseSearchResponse(body, plugin, limit).artists
     }
 
@@ -101,7 +101,7 @@ class EclipsePluginSource(
             "album/${Uri.encode(albumId)}"
         }
         val url = EclipsePluginProtocol.buildEndpointUrl(plugin, endpoint)
-        val body = Http.bodyString(url, EclipsePluginManager.headersFor(plugin))
+        val body = EclipsePluginManager.fetchBody(plugin, url)
         EclipsePluginProtocol.parseAlbumTracksResponse(body, albumKey, plugin)
     }
 
@@ -119,12 +119,12 @@ class EclipsePluginSource(
             "album" -> albumTracks("${plugin.sourceId}|$entityId")
             "playlist" -> {
                 val ep = EclipsePluginProtocol.buildEndpointUrl(plugin, "playlist/${Uri.encode(entityId)}")
-                val body = Http.bodyString(ep, EclipsePluginManager.headersFor(plugin))
+                val body = EclipsePluginManager.fetchBody(plugin, ep)
                 EclipsePluginProtocol.parsePlaylistResponse(body, plugin)
             }
             "artist" -> {
                 val ep = EclipsePluginProtocol.buildEndpointUrl(plugin, "artist/${Uri.encode(entityId)}")
-                val body = Http.bodyString(ep, EclipsePluginManager.headersFor(plugin))
+                val body = EclipsePluginManager.fetchBody(plugin, ep)
                 EclipsePluginProtocol.parseArtistResponse(body, plugin).first
             }
             "track" -> listOf(
@@ -211,6 +211,7 @@ class EclipsePluginManager(
         applyPlugins(next)
         preferences.setEclipsePlugins(next)
         invalidateStreams(config.id)
+        EclipseAddonAccess.invalidate(config.id)
         config
     }
 
@@ -225,6 +226,7 @@ class EclipsePluginManager(
         applyPlugins(next)
         preferences.setEclipsePlugins(next)
         invalidateStreams(pluginId)
+        EclipseAddonAccess.invalidate(pluginId)
     }
 
     suspend fun updateUserSettings(pluginId: String, values: Map<String, String>) {
@@ -257,13 +259,91 @@ class EclipsePluginManager(
             streamCache.keys.filter { it.startsWith(prefix) }.forEach { streamCache.remove(it) }
         }
 
-        fun headersFor(plugin: EclipsePluginConfig): Map<String, String> = buildMap {
+        fun headersFor(
+            plugin: EclipsePluginConfig,
+            accessToken: String? = null,
+        ): Map<String, String> = buildMap {
             putAll(baseHeaders())
+            if (!accessToken.isNullOrBlank()) put("X-Eclipse-Access", accessToken)
             if (plugin.userSettings.isNotEmpty()) {
                 plugin.userSettings.forEach { (k, v) ->
                     if (v.isNotBlank() && (k.contains("token", true) || k.contains("key", true))) {
                         put("X-Addon-${k}", v)
                     }
+                }
+            }
+        }
+
+        private data class AccessResult(val token: String?, val error: String? = null)
+
+        private fun httpStatus(error: Throwable): Int? =
+            Regex("""HTTP (\d{3})""").find(error.message.orEmpty())
+                ?.groupValues?.getOrNull(1)?.toIntOrNull()
+
+        private suspend fun accountToken(): String? =
+            activeInstance?.let { manager ->
+                val prefs = manager.preferences
+                if (prefs.eclipseAccountTokenLoaded) {
+                    prefs.eclipseAccountTokenCached
+                } else {
+                    prefs.eclipseAccountTokenOnce()
+                }
+            }
+
+        private suspend fun accessFor(
+            plugin: EclipsePluginConfig,
+            account: String?,
+            forceRefresh: Boolean,
+        ): AccessResult {
+            if (account.isNullOrBlank()) return AccessResult(null)
+            return runCatching { EclipseAddonAccess.tokenFor(plugin.id, account, forceRefresh) }
+                .fold(
+                    onSuccess = { AccessResult(it) },
+                    onFailure = { AccessResult(EclipseAddonAccess.cachedToken(plugin.id), it.message) },
+                )
+        }
+
+        /** Заголовки запроса к аддону, включая `X-Eclipse-Access` для защищённых плагинов. */
+        suspend fun requestHeaders(plugin: EclipsePluginConfig): Map<String, String> {
+            val account = accountToken()
+            val access = accessFor(plugin, account, forceRefresh = false)
+            return headersFor(plugin, access.token)
+        }
+
+        /**
+         * GET к аддону с прозрачной поддержкой Eclipse-Only: при `401/403`
+         * получает новый `X-Eclipse-Access` и повторяет запрос один раз.
+         */
+        suspend fun fetchBody(plugin: EclipsePluginConfig, url: String): String {
+            val account = accountToken()
+            val access = accessFor(plugin, account, forceRefresh = false)
+            val headers = headersFor(plugin, access.token)
+            return try {
+                Http.bodyString(url, headers)
+            } catch (error: java.io.IOException) {
+                val status = httpStatus(error)
+                if (status != 401 && status != 403) throw error
+                if (account.isNullOrBlank()) {
+                    throw java.io.IOException(
+                        "Аддон «${plugin.name}» требует Eclipse-Only доступ. " +
+                            "Укажите токен аккаунта Eclipse в настройках",
+                    )
+                }
+                EclipseAddonAccess.invalidate(plugin.id)
+                val retry = accessFor(plugin, account, forceRefresh = true)
+                retry.error?.let { throw java.io.IOException(it) }
+                val retryHeaders = headersFor(plugin, retry.token)
+                try {
+                    Http.bodyString(url, retryHeaders)
+                } catch (retryError: java.io.IOException) {
+                    val retryStatus = httpStatus(retryError)
+                    if (retryStatus == 401 || retryStatus == 403) {
+                        throw java.io.IOException(
+                            "Аддон «${plugin.name}» отклонил Eclipse-Only доступ. " +
+                                "Проверьте токен аккаунта и подписку Eclipse",
+                        )
+                    }
+                    throw retryError
                 }
             }
         }
@@ -319,7 +399,6 @@ class EclipsePluginManager(
             val plugin = activeInstance?.pluginById(pluginId)
                 ?: throw IllegalStateException("Плагин Eclipse «$pluginId» не установлен")
 
-            val headers = headersFor(plugin)
             val queryParams = plugin.userSettings.filterValues { it.isNotBlank() }
 
             val candidates = buildList {
@@ -339,7 +418,7 @@ class EclipsePluginManager(
             var lastError: Throwable? = null
             for (endpoint in candidates) {
                 val resolved = runCatching {
-                    val body = Http.bodyString(endpoint, headers)
+                    val body = fetchBody(plugin, endpoint)
                     EclipsePluginProtocol.parseStreamResponse(body, requestedQuality)
                 }.onFailure { lastError = it }.getOrNull()
 

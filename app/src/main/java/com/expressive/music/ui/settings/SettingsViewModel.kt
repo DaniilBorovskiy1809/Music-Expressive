@@ -55,6 +55,8 @@ data class SettingsUiState(
     val eclipsePlugins: List<EclipsePluginConfig> = emptyList(),
     val eclipsePluginBusy: Boolean = false,
     val eclipsePluginError: String? = null,
+    /** Токен аккаунта Eclipse для аддонов с режимом Eclipse-Only. */
+    val eclipseAccountToken: String? = null,
     val refreshing: Boolean = false,
     val downloadFolder: String = "Expressive",
     val sleepFade: Boolean = true,
@@ -271,6 +273,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             }
         }
         viewModelScope.launch {
+            container.preferences.eclipseAccountToken.collect { token ->
+                _state.value = _state.value.copy(eclipseAccountToken = token)
+            }
+        }
+        viewModelScope.launch {
             container.preferences.downloadFolder.collect { folder ->
                 _state.value = _state.value.copy(downloadFolder = folder)
             }
@@ -396,6 +403,21 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun clearEclipseError() {
         _state.value = _state.value.copy(eclipsePluginError = null)
+    }
+
+    /** Сохраняет токен аккаунта Eclipse для защищённых аддонов (Eclipse-Only). */
+    fun setEclipseAccountToken(token: String?) {
+        viewModelScope.launch {
+            container.preferences.setEclipseAccountToken(token)
+            com.expressive.music.data.source.EclipseAddonAccess.clearAll()
+            _state.value = _state.value.copy(
+                statusMessage = if (token.isNullOrBlank()) {
+                    "Токен аккаунта Eclipse удалён"
+                } else {
+                    "Токен аккаунта Eclipse сохранён"
+                },
+            )
+        }
     }
 
     fun setDownloadFolder(folder: String) {

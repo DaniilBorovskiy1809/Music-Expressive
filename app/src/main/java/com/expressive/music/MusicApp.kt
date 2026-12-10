@@ -46,6 +46,10 @@ class MusicApp : Application(), ImageLoaderFactory {
                 container.eclipseManager.applyPlugins(list)
             }
         }
+        // держим токен аккаунта Eclipse в памяти для защищённых аддонов (Eclipse-Only)
+        appScope.launch {
+            container.preferences.eclipseAccountToken.collect { }
+        }
 
         // Эквалайзер должен помнить состояние между запусками и применяться
         // сразу после создания аудиосессии, даже если настройки не открыты.

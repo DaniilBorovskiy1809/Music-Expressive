@@ -104,6 +104,7 @@ class PreferencesRepository(private val context: Context) {
     private val keyDisabledSources = stringSetPreferencesKey("disabled_sources")
     private val keyDefaultSearchSource = stringPreferencesKey("default_search_source")
     private val keyEclipsePlugins = stringPreferencesKey("eclipse_plugins_json")
+    private val keyEclipseAccountToken = stringPreferencesKey("eclipse_account_token")
     private val keyDownloadFolder = stringPreferencesKey("download_folder")
     private val keySleepFade = booleanPreferencesKey("sleep_fade")
     private val keySleepShake = booleanPreferencesKey("sleep_shake")
@@ -135,6 +136,15 @@ class PreferencesRepository(private val context: Context) {
 
     @Volatile
     var localFoldersOnlyCached: Boolean = false
+        private set
+
+    /** Токен аккаунта Eclipse — нужен для аддонов с режимом Eclipse-Only. */
+    @Volatile
+    var eclipseAccountTokenCached: String? = null
+        private set
+
+    @Volatile
+    var eclipseAccountTokenLoaded: Boolean = false
         private set
 
     val lastPlayed: Flow<Track?> = context.settingsStore.data
@@ -241,6 +251,23 @@ class PreferencesRepository(private val context: Context) {
             if (raw.isNullOrBlank()) emptyList()
             else runCatching { Http.json.decodeFromString(eclipseListSerializer, raw) }
                 .getOrDefault(emptyList())
+        }
+        .distinctUntilChanged()
+
+    /**
+     * Токен аккаунта Eclipse (localStorage `eclipse_token` на eclipsemusic.app).
+     * Через него клиент получает короткоживущий X-Eclipse-Access для защищённых аддонов.
+     */
+    val eclipseAccountToken: Flow<String?> = context.settingsStore.data
+        .map { prefs ->
+            val value = prefs[keyEclipseAccountToken]
+                ?.trim()
+                ?.removePrefix("Bearer ")
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+            eclipseAccountTokenCached = value
+            eclipseAccountTokenLoaded = true
+            value
         }
         .distinctUntilChanged()
 
@@ -604,6 +631,28 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun eclipsePluginsOnce(): List<EclipsePluginConfig> = eclipsePlugins.first()
+
+    suspend fun eclipseAccountTokenOnce(): String? =
+        eclipseAccountToken.first().also {
+            eclipseAccountTokenCached = it
+            eclipseAccountTokenLoaded = true
+        }
+
+    suspend fun setEclipseAccountToken(token: String?) {
+        val normalized = token
+            ?.trim()
+            ?.removePrefix("Bearer ")
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+        eclipseAccountTokenCached = normalized
+        eclipseAccountTokenLoaded = true
+        runCatching {
+            context.settingsStore.edit { prefs ->
+                if (normalized == null) prefs.remove(keyEclipseAccountToken)
+                else prefs[keyEclipseAccountToken] = normalized
+            }
+        }
+    }
 
     suspend fun setDownloadFolder(folder: String) {
         val normalized = folder.trim()

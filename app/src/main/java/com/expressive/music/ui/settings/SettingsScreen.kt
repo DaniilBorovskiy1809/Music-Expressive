@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOff
@@ -120,6 +121,8 @@ fun SettingsScreen(
     var eclipseUrlInput by remember { mutableStateOf("") }
     var editingEclipsePlugin by remember { mutableStateOf<EclipsePluginConfig?>(null) }
     var pendingDeleteEclipse by remember { mutableStateOf<EclipsePluginConfig?>(null) }
+    var showEclipseTokenDialog by remember { mutableStateOf(false) }
+    var eclipseTokenInput by remember { mutableStateOf("") }
     var showDownloadQueue by remember { mutableStateOf(false) }
     var showDownloadFolderDialog by remember { mutableStateOf(false) }
     var downloadFolderInput by remember(state.downloadFolder) { mutableStateOf(state.downloadFolder) }
@@ -748,6 +751,62 @@ fun SettingsScreen(
                                 Text("Добавить")
                             }
                         }
+                        val eclipseTokenSet = !state.eclipseAccountToken.isNullOrBlank()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = if (eclipseTokenSet) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (eclipseTokenSet) {
+                                        "Защищённые плагины: аккаунт подключён"
+                                    } else {
+                                        "Защищённые плагины: токен не задан"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = "Для аддонов с режимом Eclipse-Only. Токен аккаунта Eclipse " +
+                                        "берётся из localStorage eclipse_token на eclipsemusic.app.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    eclipseTokenInput = state.eclipseAccountToken.orEmpty()
+                                    showEclipseTokenDialog = true
+                                },
+                            ) {
+                                Text(if (eclipseTokenSet) "Изменить" else "Указать")
+                            }
+                        }
+                        if (eclipseTokenSet) {
+                            TextButton(
+                                onClick = { viewModel.setEclipseAccountToken(null) },
+                                modifier = Modifier.align(Alignment.End),
+                            ) {
+                                Text(
+                                    text = "Удалить токен",
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+
                         if (state.eclipsePlugins.isEmpty()) {
                             Text(
                                 text = "Плагины Eclipse не подключены. Нажмите «Добавить» и вставьте URL manifest.json.",
@@ -1432,6 +1491,20 @@ fun SettingsScreen(
                 showDeezerTokenDialog = false
             },
             onDismiss = { showDeezerTokenDialog = false },
+        )
+    }
+
+    if (showEclipseTokenDialog) {
+        TokenInputDialog(
+            title = "Токен аккаунта Eclipse",
+            label = "eclipse_token",
+            value = eclipseTokenInput,
+            onValueChange = { eclipseTokenInput = it },
+            onConfirm = {
+                viewModel.setEclipseAccountToken(eclipseTokenInput)
+                showEclipseTokenDialog = false
+            },
+            onDismiss = { showEclipseTokenDialog = false },
         )
     }
 
