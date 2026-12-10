@@ -12,6 +12,8 @@ import com.expressive.music.data.db.DownloadEntity
 import com.expressive.music.data.repo.AccentPalette
 import com.expressive.music.data.repo.ListeningStats
 import com.expressive.music.data.repo.ThemeMode
+import com.expressive.music.data.source.EclipseAddonAccess
+import com.expressive.music.data.source.EclipseAuth
 import com.expressive.music.data.source.EclipsePluginConfig
 import com.expressive.music.data.source.StreamQuality
 import com.expressive.music.data.source.YandexDeviceCode
@@ -57,6 +59,10 @@ data class SettingsUiState(
     val eclipsePluginError: String? = null,
     /** Токен аккаунта Eclipse для аддонов с режимом Eclipse-Only. */
     val eclipseAccountToken: String? = null,
+    val eclipseAccountEmail: String? = null,
+    val eclipseAccountUserId: String? = null,
+    val eclipseAuthBusy: Boolean = false,
+    val eclipseAuthError: String? = null,
     val refreshing: Boolean = false,
     val downloadFolder: String = "Expressive",
     val sleepFade: Boolean = true,
@@ -278,6 +284,16 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             }
         }
         viewModelScope.launch {
+            container.preferences.eclipseAccountEmail.collect { email ->
+                _state.value = _state.value.copy(eclipseAccountEmail = email)
+            }
+        }
+        viewModelScope.launch {
+            container.preferences.eclipseAccountUserId.collect { userId ->
+                _state.value = _state.value.copy(eclipseAccountUserId = userId)
+            }
+        }
+        viewModelScope.launch {
             container.preferences.downloadFolder.collect { folder ->
                 _state.value = _state.value.copy(downloadFolder = folder)
             }
@@ -405,12 +421,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         _state.value = _state.value.copy(eclipsePluginError = null)
     }
 
-    /** Сохраняет токен аккаунта Eclipse для защищённых аддонов (Eclipse-Only). */
+    /** Сохраняет токен аккаунта Eclipse вручную (резервный путь). */
     fun setEclipseAccountToken(token: String?) {
         viewModelScope.launch {
             container.preferences.setEclipseAccountToken(token)
-            com.expressive.music.data.source.EclipseAddonAccess.clearAll()
+            EclipseAddonAccess.clearAll()
             _state.value = _state.value.copy(
+                eclipseAuthError = null,
                 statusMessage = if (token.isNullOrBlank()) {
                     "Токен аккаунта Eclipse удалён"
                 } else {
@@ -418,6 +435,79 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 },
             )
         }
+    }
+
+    /** Нативный вход по email и паролю через API Eclipse. */
+    fun signInEclipse(email: String, password: String, onSuccess: () -> Unit = {}) {
+        if (_state.value.eclipseAuthBusy) return
+        viewModelScope.launch {
+            _state.value = _state.value.copy(eclipseAuthBusy = true, eclipseAuthError = null)
+            runCatching { EclipseAuth.login(email, password) }
+                .onSuccess { session ->
+                    container.preferences.setEclipseAccountToken(
+                        token = session.token,
+                        userId = session.user.id,
+                        email = session.user.email,
+                    )
+                    EclipseAddonAccess.clearAll()
+                    _state.value = _state.value.copy(
+                        eclipseAuthBusy = false,
+                        eclipseAuthError = null,
+                        statusMessage = "Вы вошли в аккаунт Eclipse",
+                    )
+                    onSuccess()
+                }
+                .onFailure { error ->
+                    _state.value = _state.value.copy(
+                        eclipseAuthBusy = false,
+                        eclipseAuthError = error.message ?: "Не удалось войти в Eclipse",
+                    )
+                }
+        }
+    }
+
+    /** Регистрация нового аккаунта Eclipse. */
+    fun registerEclipse(name: String, email: String, password: String, onSuccess: () -> Unit = {}) {
+        if (_state.value.eclipseAuthBusy) return
+        viewModelScope.launch {
+            _state.value = _state.value.copy(eclipseAuthBusy = true, eclipseAuthError = null)
+            runCatching { EclipseAuth.register(name, email, password) }
+                .onSuccess { session ->
+                    container.preferences.setEclipseAccountToken(
+                        token = session.token,
+                        userId = session.user.id,
+                        email = session.user.email,
+                    )
+                    EclipseAddonAccess.clearAll()
+                    _state.value = _state.value.copy(
+                        eclipseAuthBusy = false,
+                        eclipseAuthError = null,
+                        statusMessage = "Аккаунт Eclipse создан",
+                    )
+                    onSuccess()
+                }
+                .onFailure { error ->
+                    _state.value = _state.value.copy(
+                        eclipseAuthBusy = false,
+                        eclipseAuthError = error.message ?: "Не удалось создать аккаунт Eclipse",
+                    )
+                }
+        }
+    }
+
+    fun signOutEclipse() {
+        viewModelScope.launch {
+            container.preferences.setEclipseAccountToken(null)
+            EclipseAddonAccess.clearAll()
+            _state.value = _state.value.copy(
+                eclipseAuthError = null,
+                statusMessage = "Вы вышли из аккаунта Eclipse",
+            )
+        }
+    }
+
+    fun clearEclipseAuthError() {
+        _state.value = _state.value.copy(eclipseAuthError = null)
     }
 
     fun setDownloadFolder(folder: String) {

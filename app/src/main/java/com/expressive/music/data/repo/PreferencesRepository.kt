@@ -105,6 +105,8 @@ class PreferencesRepository(private val context: Context) {
     private val keyDefaultSearchSource = stringPreferencesKey("default_search_source")
     private val keyEclipsePlugins = stringPreferencesKey("eclipse_plugins_json")
     private val keyEclipseAccountToken = stringPreferencesKey("eclipse_account_token")
+    private val keyEclipseAccountUserId = stringPreferencesKey("eclipse_account_user_id")
+    private val keyEclipseAccountEmail = stringPreferencesKey("eclipse_account_email")
     private val keyDownloadFolder = stringPreferencesKey("download_folder")
     private val keySleepFade = booleanPreferencesKey("sleep_fade")
     private val keySleepShake = booleanPreferencesKey("sleep_shake")
@@ -269,6 +271,16 @@ class PreferencesRepository(private val context: Context) {
             eclipseAccountTokenLoaded = true
             value
         }
+        .distinctUntilChanged()
+
+    /** Email аккаунта Eclipse — показывается в настройках после нативного входа. */
+    val eclipseAccountEmail: Flow<String?> = context.settingsStore.data
+        .map { prefs -> prefs[keyEclipseAccountEmail]?.trim()?.takeIf { it.isNotBlank() } }
+        .distinctUntilChanged()
+
+    /** ID аккаунта Eclipse. */
+    val eclipseAccountUserId: Flow<String?> = context.settingsStore.data
+        .map { prefs -> prefs[keyEclipseAccountUserId]?.trim()?.takeIf { it.isNotBlank() } }
         .distinctUntilChanged()
 
     val downloadFolder: Flow<String> = context.settingsStore.data
@@ -638,18 +650,37 @@ class PreferencesRepository(private val context: Context) {
             eclipseAccountTokenLoaded = true
         }
 
-    suspend fun setEclipseAccountToken(token: String?) {
+    /**
+     * Сохраняет сессию Eclipse. При выходе (`token == null`) очищает также
+     * email и id аккаунта.
+     */
+    suspend fun setEclipseAccountToken(
+        token: String?,
+        userId: String? = null,
+        email: String? = null,
+    ) {
         val normalized = token
             ?.trim()
             ?.removePrefix("Bearer ")
             ?.trim()
             ?.takeIf { it.isNotBlank() }
+        val cleanUserId = userId?.trim()?.takeIf { it.isNotBlank() }
+        val cleanEmail = email?.trim()?.takeIf { it.isNotBlank() }
         eclipseAccountTokenCached = normalized
         eclipseAccountTokenLoaded = true
         runCatching {
             context.settingsStore.edit { prefs ->
-                if (normalized == null) prefs.remove(keyEclipseAccountToken)
-                else prefs[keyEclipseAccountToken] = normalized
+                if (normalized == null) {
+                    prefs.remove(keyEclipseAccountToken)
+                    prefs.remove(keyEclipseAccountUserId)
+                    prefs.remove(keyEclipseAccountEmail)
+                } else {
+                    prefs[keyEclipseAccountToken] = normalized
+                    if (cleanUserId == null) prefs.remove(keyEclipseAccountUserId)
+                    else prefs[keyEclipseAccountUserId] = cleanUserId
+                    if (cleanEmail == null) prefs.remove(keyEclipseAccountEmail)
+                    else prefs[keyEclipseAccountEmail] = cleanEmail
+                }
             }
         }
     }

@@ -102,9 +102,8 @@ object EclipseAddonAccess {
             } else {
                 "Bearer $accountToken"
             },
-            "Accept" to "*/*",
-            "Origin" to "https://eclipsemusic.app",
-            "Referer" to "https://eclipsemusic.app/",
+            "Accept" to "application/json",
+            "User-Agent" to "EclipseAndroid/1.0",
         )
         val response = NetworkModule.raw.post(url, body, headers)
         val raw = response.body()?.string().orEmpty()

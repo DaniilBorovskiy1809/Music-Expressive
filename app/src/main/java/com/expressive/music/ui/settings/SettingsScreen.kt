@@ -1,5 +1,9 @@
 package com.expressive.music.ui.settings
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -23,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Backup
@@ -59,6 +64,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
@@ -75,7 +81,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -85,6 +94,8 @@ import com.expressive.music.data.lyrics.LyricsSource
 import com.expressive.music.data.repo.AccentPalette
 import com.expressive.music.data.repo.ThemeMode
 import com.expressive.music.data.repo.TrackStat
+import com.expressive.music.data.source.EclipseAuth
+import com.expressive.music.data.source.EclipseOAuthProvider
 import com.expressive.music.data.source.EclipsePluginConfig
 import com.expressive.music.data.source.StreamQuality
 import com.expressive.music.playback.EqPreset
@@ -101,6 +112,8 @@ import com.expressive.music.ui.theme.HeroCookieShape
 
 private enum class SettingsTab { SETTINGS, STATS }
 
+private enum class EclipseAuthMode { LOGIN, REGISTER }
+
 @Composable
 fun SettingsScreen(
     onArtistClick: (String) -> Unit = {},
@@ -108,6 +121,7 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = viewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     var activeTab by remember { mutableStateOf(SettingsTab.SETTINGS) }
     var confirmResetStats by remember { mutableStateOf(false) }
     var showYandexTokenDialog by remember { mutableStateOf(false) }
@@ -123,6 +137,11 @@ fun SettingsScreen(
     var pendingDeleteEclipse by remember { mutableStateOf<EclipsePluginConfig?>(null) }
     var showEclipseTokenDialog by remember { mutableStateOf(false) }
     var eclipseTokenInput by remember { mutableStateOf("") }
+    var showEclipseAuthDialog by remember { mutableStateOf(false) }
+    var eclipseAuthMode by remember { mutableStateOf(EclipseAuthMode.LOGIN) }
+    var eclipseAuthEmail by remember { mutableStateOf("") }
+    var eclipseAuthPassword by remember { mutableStateOf("") }
+    var eclipseAuthName by remember { mutableStateOf("") }
     var showDownloadQueue by remember { mutableStateOf(false) }
     var showDownloadFolderDialog by remember { mutableStateOf(false) }
     var downloadFolderInput by remember(state.downloadFolder) { mutableStateOf(state.downloadFolder) }
@@ -751,7 +770,7 @@ fun SettingsScreen(
                                 Text("Добавить")
                             }
                         }
-                        val eclipseTokenSet = !state.eclipseAccountToken.isNullOrBlank()
+                        val eclipseConnected = !state.eclipseAccountToken.isNullOrBlank()
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -761,7 +780,7 @@ fun SettingsScreen(
                             Icon(
                                 imageVector = Icons.Default.Lock,
                                 contentDescription = null,
-                                tint = if (eclipseTokenSet) {
+                                tint = if (eclipseConnected) {
                                     MaterialTheme.colorScheme.primary
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
@@ -771,39 +790,71 @@ fun SettingsScreen(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (eclipseTokenSet) {
-                                        "Защищённые плагины: аккаунт подключён"
+                                    text = if (eclipseConnected) {
+                                        "Eclipse-Only: аккаунт подключён"
                                     } else {
-                                        "Защищённые плагины: токен не задан"
+                                        "Eclipse-Only: вход в аккаунт"
                                     },
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(
-                                    text = "Для аддонов с режимом Eclipse-Only. Токен аккаунта Eclipse " +
-                                        "берётся из localStorage eclipse_token на eclipsemusic.app.",
+                                    text = if (eclipseConnected) {
+                                        state.eclipseAccountEmail ?: "Токен аккаунта Eclipse сохранён"
+                                    } else {
+                                        "Нужно для защищённых аддонов. Войдите в аккаунт Eclipse напрямую — " +
+                                            "токен выдаст сервер Eclipse."
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
+                            if (eclipseConnected) {
+                                TextButton(onClick = viewModel::signOutEclipse) {
+                                    Text(
+                                        text = "Выйти",
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                        }
+                        if (!eclipseConnected) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Button(
+                                    onClick = {
+                                        viewModel.clearEclipseAuthError()
+                                        eclipseAuthMode = EclipseAuthMode.LOGIN
+                                        showEclipseAuthDialog = true
+                                    },
+                                ) {
+                                    Text("Войти")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        openEclipseOAuth(context, EclipseOAuthProvider.DISCORD)
+                                    },
+                                ) {
+                                    Text("Discord")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        openEclipseOAuth(context, EclipseOAuthProvider.GOOGLE)
+                                    },
+                                ) {
+                                    Text("Google")
+                                }
+                            }
                             TextButton(
                                 onClick = {
-                                    eclipseTokenInput = state.eclipseAccountToken.orEmpty()
+                                    eclipseTokenInput = ""
                                     showEclipseTokenDialog = true
                                 },
                             ) {
-                                Text(if (eclipseTokenSet) "Изменить" else "Указать")
-                            }
-                        }
-                        if (eclipseTokenSet) {
-                            TextButton(
-                                onClick = { viewModel.setEclipseAccountToken(null) },
-                                modifier = Modifier.align(Alignment.End),
-                            ) {
-                                Text(
-                                    text = "Удалить токен",
-                                    color = MaterialTheme.colorScheme.error,
-                                )
+                                Text("Вставить токен вручную")
                             }
                         }
 
@@ -1508,6 +1559,47 @@ fun SettingsScreen(
         )
     }
 
+    if (showEclipseAuthDialog) {
+        EclipseAuthDialog(
+            mode = eclipseAuthMode,
+            email = eclipseAuthEmail,
+            password = eclipseAuthPassword,
+            name = eclipseAuthName,
+            busy = state.eclipseAuthBusy,
+            error = state.eclipseAuthError,
+            onEmailChange = { eclipseAuthEmail = it },
+            onPasswordChange = { eclipseAuthPassword = it },
+            onNameChange = { eclipseAuthName = it },
+            onToggleMode = {
+                eclipseAuthMode = if (eclipseAuthMode == EclipseAuthMode.LOGIN) {
+                    EclipseAuthMode.REGISTER
+                } else {
+                    EclipseAuthMode.LOGIN
+                }
+                viewModel.clearEclipseAuthError()
+            },
+            onSubmit = {
+                if (eclipseAuthMode == EclipseAuthMode.LOGIN) {
+                    viewModel.signInEclipse(eclipseAuthEmail, eclipseAuthPassword) {
+                        eclipseAuthPassword = ""
+                        showEclipseAuthDialog = false
+                    }
+                } else {
+                    viewModel.registerEclipse(eclipseAuthName, eclipseAuthEmail, eclipseAuthPassword) {
+                        eclipseAuthPassword = ""
+                        showEclipseAuthDialog = false
+                    }
+                }
+            },
+            onDismiss = {
+                if (!state.eclipseAuthBusy) {
+                    showEclipseAuthDialog = false
+                    viewModel.clearEclipseAuthError()
+                }
+            },
+        )
+    }
+
     if (showDefaultSearchDialog) {
         DefaultSearchSourceDialog(
             selectedId = state.defaultSearchSource,
@@ -2117,6 +2209,125 @@ private fun TokenInputDialog(
             TextButton(onClick = onDismiss) { Text("Отмена") }
         },
     )
+}
+
+@Composable
+private fun EclipseAuthDialog(
+    mode: EclipseAuthMode,
+    email: String,
+    password: String,
+    name: String,
+    busy: Boolean,
+    error: String?,
+    onEmailChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit,
+    onNameChange: (String) -> Unit,
+    onToggleMode: () -> Unit,
+    onSubmit: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val canSubmit = !busy &&
+        email.isNotBlank() &&
+        password.isNotBlank() &&
+        (mode == EclipseAuthMode.LOGIN || name.isNotBlank())
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        shape = RoundedCornerShape(ExpressiveCorners.ExtraLarge),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = {
+            Text(if (mode == EclipseAuthMode.LOGIN) "Вход в Eclipse" else "Аккаунт Eclipse")
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = if (mode == EclipseAuthMode.LOGIN) {
+                        "Войдите в аккаунт Eclipse, чтобы защищённые аддоны принимали запросы приложения."
+                    } else {
+                        "Создайте аккаунт Eclipse. После регистрации токен сохранится автоматически."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (mode == EclipseAuthMode.REGISTER) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = onNameChange,
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        enabled = !busy,
+                        label = { Text("Имя") },
+                        shape = RoundedCornerShape(ExpressiveCorners.Medium),
+                    )
+                }
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = onEmailChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    enabled = !busy,
+                    label = { Text("Email") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    shape = RoundedCornerShape(ExpressiveCorners.Medium),
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = onPasswordChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    enabled = !busy,
+                    label = { Text("Пароль") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    shape = RoundedCornerShape(ExpressiveCorners.Medium),
+                )
+                if (!error.isNullOrBlank()) {
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                TextButton(onClick = onToggleMode, enabled = !busy) {
+                    Text(
+                        if (mode == EclipseAuthMode.LOGIN) {
+                            "Создать аккаунт"
+                        } else {
+                            "У меня уже есть аккаунт"
+                        },
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onSubmit, enabled = canSubmit) {
+                if (busy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                } else {
+                    Text(if (mode == EclipseAuthMode.LOGIN) "Войти" else "Создать")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !busy) { Text("Отмена") }
+        },
+    )
+}
+
+private fun openEclipseOAuth(context: Context, provider: EclipseOAuthProvider) {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(EclipseAuth.oauthUrl(provider)))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }
+        .onFailure {
+            Toast.makeText(
+                context,
+                "Не удалось открыть браузер для входа в Eclipse",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
 }
 
 @Composable
