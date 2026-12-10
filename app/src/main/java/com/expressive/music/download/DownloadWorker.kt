@@ -125,6 +125,7 @@ class DownloadWorker(
                 quality = downloadQuality,
                 option = selectedOption,
                 sourceId = sourceId,
+                sourceName = sourceName,
                 isVideo = isVideo,
                 trackId = trackId,
                 title = title,
@@ -248,6 +249,7 @@ class DownloadWorker(
                     quality = downloadQuality,
                     option = selectedOption,
                     sourceId = sourceId,
+                    sourceName = sourceName,
                     isVideo = isVideo,
                     trackId = trackId,
                     title = title,
@@ -393,6 +395,7 @@ class DownloadWorker(
         quality: StreamQuality,
         option: DownloadOption?,
         sourceId: String,
+        sourceName: String,
         isVideo: Boolean,
         trackId: String,
         title: String,
@@ -406,6 +409,7 @@ class DownloadWorker(
             artist = artist,
             playbackUri = url,
             sourceId = sourceId,
+            sourceName = sourceName,
             isVideo = isVideo,
         )
         return registry.resolveDownload(
