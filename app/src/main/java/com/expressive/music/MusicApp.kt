@@ -1,13 +1,24 @@
 package com.expressive.music
 
 import android.app.Application
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import com.expressive.music.data.source.LocalArtFetcher
 import com.expressive.music.di.AppContainer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-class MusicApp : Application() {
+class MusicApp : Application(), ImageLoaderFactory {
+
+    override fun newImageLoader(): ImageLoader =
+        ImageLoader.Builder(this)
+            .components {
+                add(LocalArtFetcher.Factory(this@MusicApp))
+            }
+            .crossfade(true)
+            .build()
 
     lateinit var container: AppContainer
         private set
@@ -29,6 +40,11 @@ class MusicApp : Application() {
         }
         appScope.launch {
             container.preferences.yandexToken.collect { }
+        }
+        appScope.launch {
+            container.preferences.eclipsePlugins.collect { list ->
+                container.eclipseManager.applyPlugins(list)
+            }
         }
 
         // Эквалайзер должен помнить состояние между запусками и применяться

@@ -112,8 +112,9 @@ fun AppRoot(
     LaunchedEffect(Unit) {
         val current = container ?: return@LaunchedEffect
         runCatching { current.preferences.disabledSources.first() }
+        runCatching { current.eclipseManager.loadInitial() }
+        runCatching { current.preferences.defaultSearchSource.first() }
         runCatching { current.preferences.deezerArl.first() }
-        runCatching { current.preferences.vkToken.first() }
         runCatching { current.preferences.localFolders.first() }
         runCatching { current.preferences.localFoldersOnly.first() }
         runCatching { current.preferences.yandexToken.first() }

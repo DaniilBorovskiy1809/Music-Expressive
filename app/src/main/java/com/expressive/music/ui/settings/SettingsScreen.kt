@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Bedtime
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOff
@@ -57,6 +59,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -81,6 +84,7 @@ import com.expressive.music.data.lyrics.LyricsSource
 import com.expressive.music.data.repo.AccentPalette
 import com.expressive.music.data.repo.ThemeMode
 import com.expressive.music.data.repo.TrackStat
+import com.expressive.music.data.source.EclipsePluginConfig
 import com.expressive.music.data.source.StreamQuality
 import com.expressive.music.playback.EqPreset
 import com.expressive.music.ui.components.Chip
@@ -110,9 +114,11 @@ fun SettingsScreen(
     var showDeezerLogin by remember { mutableStateOf(false) }
     var showDeezerTokenDialog by remember { mutableStateOf(false) }
     var deezerTokenInput by remember { mutableStateOf("") }
-    var showVkTokenDialog by remember { mutableStateOf(false) }
-    var vkTokenInput by remember { mutableStateOf("") }
-    var showVkLogin by remember { mutableStateOf(false) }
+    var showDefaultSearchDialog by remember { mutableStateOf(false) }
+    var showAddEclipseDialog by remember { mutableStateOf(false) }
+    var eclipseUrlInput by remember { mutableStateOf("") }
+    var editingEclipsePlugin by remember { mutableStateOf<EclipsePluginConfig?>(null) }
+    var pendingDeleteEclipse by remember { mutableStateOf<EclipsePluginConfig?>(null) }
     var showDownloadQueue by remember { mutableStateOf(false) }
     var showDownloadFolderDialog by remember { mutableStateOf(false) }
     var downloadFolderInput by remember(state.downloadFolder) { mutableStateOf(state.downloadFolder) }
@@ -139,12 +145,6 @@ fun SettingsScreen(
         if (state.deezerArl.isNotBlank()) {
             showDeezerLogin = false
             showDeezerTokenDialog = false
-        }
-    }
-    androidx.compose.runtime.LaunchedEffect(state.vkToken) {
-        if (state.vkToken.isNotBlank()) {
-            showVkTokenDialog = false
-            showVkLogin = false
         }
     }
 
@@ -464,7 +464,7 @@ fun SettingsScreen(
             }
 
             // Section 1.5: Streaming quality & Yandex Music
-            if (matchesSection("качество", "источники", "яндекс", "yandex", "deezer", "vk", "вк", "стриминг", "поиск")) {
+            if (matchesSection("качество", "источники", "яндекс", "yandex", "deezer", "eclipse", "плагин", "стриминг", "поиск")) {
             item {
                 SectionTitle("Качество и источники")
                 Spacer(modifier = Modifier.height(8.dp))
@@ -659,52 +659,19 @@ fun SettingsScreen(
                     }
 
                     DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        SettingIconBadge(icon = Icons.Default.Person)
-                        Spacer(modifier = Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "VK Музыка",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = if (state.vkToken.isBlank()) {
-                                    "Не подключено · вход через VK"
-                                } else {
-                                    "Подключено · поиск и прослушивание"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        TextButton(onClick = { showVkLogin = true }) {
-                            Text("Войти")
-                        }
+                    val defaultSearchLabel = when (val defId = state.defaultSearchSource) {
+                        null -> "Мультипоиск (все включённые)"
+                        "video" -> "Видео"
+                        else -> state.sourceSettings.firstOrNull { it.id == defId }?.title
+                            ?: state.eclipsePlugins.firstOrNull { it.sourceId == defId }?.let { "Eclipse · ${it.name}" }
+                            ?: "Мультипоиск (все включённые)"
                     }
                     ActionSettingRow(
-                        icon = Icons.Default.Download,
-                        title = "Вставить VK-токен",
-                        subtitle = "access_token из OAuth или другого клиента",
-                        onClick = {
-                            vkTokenInput = state.vkToken
-                            showVkTokenDialog = true
-                        },
+                        icon = Icons.Default.Search,
+                        title = "Источник поиска по умолчанию",
+                        subtitle = defaultSearchLabel,
+                        onClick = { showDefaultSearchDialog = true },
                     )
-                    if (state.vkToken.isNotBlank()) {
-                        DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
-                        ActionSettingRow(
-                            icon = Icons.Default.Close,
-                            title = "Отключить VK Музыку",
-                            subtitle = "Удалить сохранённый токен",
-                            onClick = viewModel::clearVkToken,
-                        )
-                    }
 
                     DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
                     Column(modifier = Modifier.padding(16.dp)) {
@@ -739,6 +706,120 @@ fun SettingsScreen(
                                     checked = source.enabled,
                                     onCheckedChange = { viewModel.setSourceEnabled(source.id, it) },
                                 )
+                            }
+                        }
+
+                        DividerThin(modifier = Modifier.padding(vertical = 12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Eclipse",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = "Каждый установленный плагин работает как отдельный источник",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    eclipseUrlInput = ""
+                                    viewModel.clearEclipseError()
+                                    showAddEclipseDialog = true
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Добавить")
+                            }
+                        }
+                        if (state.eclipsePlugins.isEmpty()) {
+                            Text(
+                                text = "Плагины Eclipse не подключены. Нажмите «Добавить» и вставьте URL manifest.json.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 6.dp),
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            state.eclipsePlugins.forEach { plugin ->
+                                val pluginEnabled = plugin.sourceId !in state.disabledSources
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp)
+                                        .clip(RoundedCornerShape(ExpressiveCorners.Large))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Default.Extension,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = plugin.name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = "v${plugin.version} · ${plugin.baseUrl}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        Switch(
+                                            checked = pluginEnabled,
+                                            onCheckedChange = { viewModel.setSourceEnabled(plugin.sourceId, it) },
+                                        )
+                                    }
+                                    if (!plugin.description.isNullOrBlank()) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = plugin.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End,
+                                    ) {
+                                        if (plugin.settingsSchema.isNotEmpty()) {
+                                            TextButton(onClick = { editingEclipsePlugin = plugin }) {
+                                                Text("Настроить")
+                                            }
+                                        }
+                                        TextButton(
+                                            enabled = !state.eclipsePluginBusy,
+                                            onClick = { viewModel.refreshEclipsePlugin(plugin.id) },
+                                        ) {
+                                            Text("Обновить")
+                                        }
+                                        TextButton(onClick = { pendingDeleteEclipse = plugin }) {
+                                            Text("Удалить", color = MaterialTheme.colorScheme.error)
+                                        }
+                                    }
+                                }
                             }
                         }
                         DividerThin(modifier = Modifier.padding(vertical = 12.dp))
@@ -1333,16 +1414,6 @@ fun SettingsScreen(
         )
     }
 
-    if (showVkLogin) {
-        VkLoginDialog(
-            onCookies = { cookies ->
-                viewModel.completeVkLogin(cookies)
-                showVkLogin = false
-            },
-            onDismiss = { showVkLogin = false },
-        )
-    }
-
     if (showDeezerTokenDialog) {
         TokenInputDialog(
             title = "ARL-cookie Deezer",
@@ -1357,17 +1428,107 @@ fun SettingsScreen(
         )
     }
 
-    if (showVkTokenDialog) {
-        TokenInputDialog(
-            title = "Токен VK Музыки",
-            label = "access_token",
-            value = vkTokenInput,
-            onValueChange = { vkTokenInput = it },
-            onConfirm = {
-                viewModel.setVkToken(vkTokenInput)
-                showVkTokenDialog = false
+    if (showDefaultSearchDialog) {
+        DefaultSearchSourceDialog(
+            selectedId = state.defaultSearchSource,
+            builtInSources = state.sourceSettings,
+            eclipsePlugins = state.eclipsePlugins,
+            disabledSources = state.disabledSources,
+            onSelect = { sourceId ->
+                viewModel.setDefaultSearchSource(sourceId)
+                showDefaultSearchDialog = false
             },
-            onDismiss = { showVkTokenDialog = false },
+            onDismiss = { showDefaultSearchDialog = false },
+        )
+    }
+
+    if (showAddEclipseDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!state.eclipsePluginBusy) showAddEclipseDialog = false
+            },
+            shape = RoundedCornerShape(ExpressiveCorners.ExtraLarge),
+            title = { Text("Добавить плагин Eclipse") },
+            text = {
+                Column {
+                    Text(
+                        text = "Вставьте URL manifest.json или адрес сервера плагина Eclipse.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = eclipseUrlInput,
+                        onValueChange = { eclipseUrlInput = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("URL manifest.json") },
+                        placeholder = { Text("https://example.com/manifest.json") },
+                    )
+                    state.eclipsePluginError?.let { err ->
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    if (state.eclipsePluginBusy) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text("Проверяем манифест…", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = eclipseUrlInput.isNotBlank() && !state.eclipsePluginBusy,
+                    onClick = {
+                        viewModel.addEclipsePlugin(eclipseUrlInput) {
+                            showAddEclipseDialog = false
+                        }
+                    },
+                ) {
+                    Text("Подключить")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !state.eclipsePluginBusy,
+                    onClick = { showAddEclipseDialog = false },
+                ) {
+                    Text("Отмена")
+                }
+            },
+        )
+    }
+
+    editingEclipsePlugin?.let { plugin ->
+        EclipsePluginSettingsDialog(
+            plugin = plugin,
+            onSave = { values ->
+                viewModel.updateEclipsePluginSettings(plugin.id, values)
+                editingEclipsePlugin = null
+            },
+            onDismiss = { editingEclipsePlugin = null },
+        )
+    }
+
+    pendingDeleteEclipse?.let { plugin ->
+        ConfirmDialog(
+            title = "Удалить плагин Eclipse?",
+            message = "Источник «${plugin.name}» будет удалён из списка источников и поиска.",
+            onConfirm = {
+                viewModel.removeEclipsePlugin(plugin.id)
+                pendingDeleteEclipse = null
+            },
+            onDismiss = { pendingDeleteEclipse = null },
         )
     }
 
@@ -2024,4 +2185,144 @@ private fun formatBytes(bytes: Long): String {
     if (kb < 1024.0) return "${kb.toInt().coerceAtLeast(1)} КБ"
     val mb = kb / 1024.0
     return String.format("%.1f МБ", mb)
+}
+
+@Composable
+private fun DefaultSearchSourceDialog(
+    selectedId: String?,
+    builtInSources: List<SourceSetting>,
+    eclipsePlugins: List<EclipsePluginConfig>,
+    disabledSources: Set<String>,
+    onSelect: (String?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(ExpressiveCorners.ExtraLarge),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = { Text("Источник поиска по умолчанию") },
+        text = {
+            LazyColumn(modifier = Modifier.heightIn(max = 440.dp)) {
+                item {
+                    DefaultSourceOptionRow(
+                        label = "Мультипоиск (все включённые)",
+                        selected = selectedId == null,
+                        onClick = { onSelect(null) },
+                    )
+                    DefaultSourceOptionRow(
+                        label = "Видео (YouTube)",
+                        selected = selectedId == "video",
+                        onClick = { onSelect("video") },
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Основные источники",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(vertical = 4.dp),
+                    )
+                }
+                items(builtInSources.filter { it.enabled }, key = { it.id }) { source ->
+                    DefaultSourceOptionRow(
+                        label = source.title,
+                        selected = selectedId == source.id,
+                        onClick = { onSelect(source.id) },
+                    )
+                }
+                val enabledPlugins = eclipsePlugins.filter { it.sourceId !in disabledSources }
+                if (enabledPlugins.isNotEmpty()) {
+                    item {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Eclipse",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(vertical = 4.dp),
+                        )
+                    }
+                    items(enabledPlugins, key = { it.sourceId }) { plugin ->
+                        DefaultSourceOptionRow(
+                            label = plugin.name,
+                            selected = selectedId == plugin.sourceId,
+                            onClick = { onSelect(plugin.sourceId) },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Закрыть") }
+        },
+    )
+}
+
+@Composable
+private fun DefaultSourceOptionRow(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(ExpressiveCorners.Medium))
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = onClick)
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun EclipsePluginSettingsDialog(
+    plugin: EclipsePluginConfig,
+    onSave: (Map<String, String>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var values by remember(plugin.id) {
+        mutableStateOf(
+            plugin.settingsSchema.associate { field ->
+                field.key to (plugin.userSettings[field.key] ?: field.defaultValue)
+            },
+        )
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(ExpressiveCorners.ExtraLarge),
+        title = { Text("Настройки: ${plugin.name}") },
+        text = {
+            LazyColumn(
+                modifier = Modifier.heightIn(max = 420.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(plugin.settingsSchema, key = { it.key }) { field ->
+                    OutlinedTextField(
+                        value = values[field.key].orEmpty(),
+                        onValueChange = { next ->
+                            values = values + (field.key to next)
+                        },
+                        label = { Text(field.label) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onSave(values) }) {
+                Text("Сохранить")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        },
+    )
 }

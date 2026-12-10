@@ -12,6 +12,7 @@ import com.expressive.music.data.db.DownloadEntity
 import com.expressive.music.data.repo.AccentPalette
 import com.expressive.music.data.repo.ListeningStats
 import com.expressive.music.data.repo.ThemeMode
+import com.expressive.music.data.source.EclipsePluginConfig
 import com.expressive.music.data.source.StreamQuality
 import com.expressive.music.data.source.YandexDeviceCode
 import com.expressive.music.data.source.YandexMusicSource
@@ -49,6 +50,11 @@ data class SettingsUiState(
     val pureBlack: Boolean = false,
     val wavySeekBar: Boolean = true,
     val sourceSettings: List<SourceSetting> = emptyList(),
+    val disabledSources: Set<String> = emptySet(),
+    val defaultSearchSource: String? = null,
+    val eclipsePlugins: List<EclipsePluginConfig> = emptyList(),
+    val eclipsePluginBusy: Boolean = false,
+    val eclipsePluginError: String? = null,
     val downloadFolder: String = "Expressive",
     val sleepFade: Boolean = true,
     val sleepShake: Boolean = false,
@@ -86,7 +92,6 @@ data class SettingsUiState(
     val yandexDeviceCode: YandexDeviceCode? = null,
     val yandexAuthPending: Boolean = false,
     val deezerArl: String = "",
-    val vkToken: String = "",
     val localFolders: List<LocalFolderInfo> = emptyList(),
     val localFoldersOnly: Boolean = false,
 )
@@ -196,11 +201,6 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             }
         }
         viewModelScope.launch {
-            container.preferences.vkToken.collect { token ->
-                _state.value = _state.value.copy(vkToken = token.orEmpty())
-            }
-        }
-        viewModelScope.launch {
             container.preferences.localFolders.collect { uris ->
                 val folders = uris.map { value ->
                     LocalFolderInfo(
@@ -244,16 +244,29 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             }
         }
         viewModelScope.launch {
-            container.preferences.disabledSources.collect { disabled ->
+            combine(
+                container.preferences.disabledSources,
+                container.eclipseManager.plugins,
+            ) { disabled, plugins ->
+                disabled to plugins
+            }.collect { (disabled, plugins) ->
+                val baseSettings = container.sources.map { source ->
+                    SourceSetting(
+                        id = source.id,
+                        title = source.title,
+                        enabled = source.id !in disabled,
+                    )
+                }
                 _state.value = _state.value.copy(
-                    sourceSettings = container.sources.map { source ->
-                        SourceSetting(
-                            id = source.id,
-                            title = source.title,
-                            enabled = source.id !in disabled,
-                        )
-                    },
+                    sourceSettings = baseSettings,
+                    disabledSources = disabled,
+                    eclipsePlugins = plugins,
                 )
+            }
+        }
+        viewModelScope.launch {
+            container.preferences.defaultSearchSource.collect { sourceId ->
+                _state.value = _state.value.copy(defaultSearchSource = sourceId)
             }
         }
         viewModelScope.launch {
@@ -318,6 +331,70 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setSourceEnabled(sourceId: String, enabled: Boolean) {
         viewModelScope.launch { container.preferences.setSourceEnabled(sourceId, enabled) }
+    }
+
+    fun setDefaultSearchSource(sourceId: String?) {
+        viewModelScope.launch { container.preferences.setDefaultSearchSource(sourceId) }
+    }
+
+    fun addEclipsePlugin(url: String, onSuccess: () -> Unit = {}) {
+        if (_state.value.eclipsePluginBusy) return
+        viewModelScope.launch {
+            _state.value = _state.value.copy(eclipsePluginBusy = true, eclipsePluginError = null)
+            val result = runCatching { container.eclipseManager.installOrUpdate(url) }
+            result.fold(
+                onSuccess = { plugin ->
+                    _state.value = _state.value.copy(
+                        eclipsePluginBusy = false,
+                        eclipsePluginError = null,
+                        statusMessage = "Плагин Eclipse «${plugin.name}» подключён",
+                    )
+                    onSuccess()
+                },
+                onFailure = { error ->
+                    _state.value = _state.value.copy(
+                        eclipsePluginBusy = false,
+                        eclipsePluginError = error.message ?: "Не удалось загрузить плагин",
+                    )
+                },
+            )
+        }
+    }
+
+    fun refreshEclipsePlugin(pluginId: String) {
+        viewModelScope.launch {
+            _state.value = _state.value.copy(eclipsePluginBusy = true)
+            val result = runCatching { container.eclipseManager.refreshManifest(pluginId) }
+            _state.value = _state.value.copy(
+                eclipsePluginBusy = false,
+                statusMessage = result.fold(
+                    onSuccess = { "Плагин «${it.name}» обновлён (v${it.version})" },
+                    onFailure = { it.message ?: "Не удалось обновить плагин" },
+                ),
+            )
+        }
+    }
+
+    fun removeEclipsePlugin(pluginId: String) {
+        viewModelScope.launch {
+            val sourceId = "${com.expressive.music.data.source.EclipsePluginSource.SOURCE_PREFIX}$pluginId"
+            if (_state.value.defaultSearchSource == sourceId) {
+                container.preferences.setDefaultSearchSource(null)
+            }
+            container.eclipseManager.remove(pluginId)
+            _state.value = _state.value.copy(statusMessage = "Плагин Eclipse удалён")
+        }
+    }
+
+    fun updateEclipsePluginSettings(pluginId: String, values: Map<String, String>) {
+        viewModelScope.launch {
+            container.eclipseManager.updateUserSettings(pluginId, values)
+            _state.value = _state.value.copy(statusMessage = "Настройки плагина сохранены")
+        }
+    }
+
+    fun clearEclipseError() {
+        _state.value = _state.value.copy(eclipsePluginError = null)
     }
 
     fun setDownloadFolder(folder: String) {
@@ -447,41 +524,6 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun clearDeezerArl() = setDeezerArl("")
-
-    fun setVkToken(token: String) {
-        viewModelScope.launch {
-            container.preferences.setVkToken(token)
-            _state.value = _state.value.copy(
-                statusMessage = if (token.isBlank()) "VK Музыка отключена" else "VK Музыка подключена",
-            )
-        }
-    }
-
-    fun clearVkToken() = setVkToken("")
-
-    /**
-     * Завершает вход в VK: меняет cookie-сессию WebView на access_token
-     * через внутренний веб-эндпоинт `login.vk.com/?act=web_token`.
-     */
-    fun completeVkLogin(cookies: String) {
-        viewModelScope.launch {
-            _state.value = _state.value.copy(statusMessage = "Вход в VK…")
-            val result = runCatching {
-                com.expressive.music.data.source.VkMusicSource.fetchAccessToken(cookies)
-            }
-            result.fold(
-                onSuccess = { token ->
-                    container.preferences.setVkSession(token, cookies)
-                    _state.value = _state.value.copy(statusMessage = "VK Музыка подключена")
-                },
-                onFailure = { error ->
-                    _state.value = _state.value.copy(
-                        statusMessage = error.message ?: "Не удалось войти в VK",
-                    )
-                },
-            )
-        }
-    }
 
     fun addLocalFolder(uri: Uri) {
         viewModelScope.launch {
@@ -639,6 +681,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 val app = getApplication<Application>()
                 File(app.cacheDir, "updates").deleteRecursively()
                 File(app.cacheDir, "image_cache").deleteRecursively()
+                File(app.cacheDir, "local_art").deleteRecursively()
                 File(app.filesDir, "lyrics").deleteRecursively()
                 // filesDir/covers — это офлайн-обложки скачанных треков, а не
                 // временный кэш. Их удаление оставляло «скачанное» без иконок.
@@ -658,6 +701,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 val app = getApplication<Application>()
                 dirSize(File(app.cacheDir, "updates")) +
                     dirSize(File(app.cacheDir, "image_cache")) +
+                    dirSize(File(app.cacheDir, "local_art")) +
                     dirSize(File(app.filesDir, "lyrics"))
             }
             _state.value = _state.value.copy(cacheSizeBytes = bytes)

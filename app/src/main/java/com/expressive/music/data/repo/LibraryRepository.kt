@@ -13,10 +13,11 @@ import com.expressive.music.data.model.Track
 import com.expressive.music.data.repo.Mappers.toDomain
 import com.expressive.music.data.repo.Mappers.toEntity
 import com.expressive.music.data.source.DeezerSource
+import com.expressive.music.data.source.EclipsePluginProtocol
+import com.expressive.music.data.source.EclipsePluginSource
 import com.expressive.music.data.source.LocalSource
 import com.expressive.music.data.source.MonochromeTidalSource
 import com.expressive.music.data.source.NewPipeBridge
-import com.expressive.music.data.source.VkMusicSource
 import com.expressive.music.data.source.YandexMusicSource
 import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -111,8 +112,8 @@ class LibraryRepository(
 
     /** Восстанавливает ленивую ссылку источника, если локальный файл пропал. */
     private fun fallbackPlaybackUri(track: Track): String? = when {
-        track.playbackUri.startsWith(VkMusicSource.PREFIX) ||
-            track.playbackUri.startsWith(DeezerSource.PREFIX) -> track.playbackUri
+        track.playbackUri.startsWith(DeezerSource.PREFIX) ||
+            track.playbackUri.startsWith(EclipsePluginSource.PREFIX) -> track.playbackUri
         track.id.startsWith("ytmusic:") ->
             NewPipeBridge.PREFIX_YTMUSIC + track.id.removePrefix("ytmusic:")
         track.id.startsWith("monochrome:") ->
@@ -121,15 +122,13 @@ class LibraryRepository(
             YandexMusicSource.PREFIX + track.id.removePrefix("yandex:")
         track.id.startsWith("deezer:") ->
             DeezerSource.PREFIX + track.id.removePrefix("deezer:")
-        track.id.startsWith("vk:") -> {
-            val raw = track.id.removePrefix("vk:")
-            val owner = raw.substringBefore('_')
-            val trackId = raw.substringAfter('_', "").substringBefore('_')
-            if (owner.isNotBlank() && trackId.isNotBlank()) {
-                VkMusicSource.PREFIX + "$owner/$trackId"
-            } else {
-                null
-            }
+        track.id.startsWith("eclipse:") -> {
+            val rest = track.id.removePrefix("eclipse:")
+            val pluginId = rest.substringBefore(':')
+            val trackId = rest.substringAfter(':', "")
+            if (pluginId.isNotBlank() && trackId.isNotBlank()) {
+                EclipsePluginProtocol.buildLazyTrackUri(pluginId, trackId)
+            } else null
         }
         track.id.startsWith("sc:") ->
             NewPipeBridge.PREFIX_SOUNDCLOUD + "id:" + track.id.removePrefix("sc:")

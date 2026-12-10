@@ -101,7 +101,7 @@ object NewPipeBridge {
             uri.startsWith(MonochromeTidalSource.PREFIX) ||
             uri.startsWith(YandexMusicSource.PREFIX) ||
             uri.startsWith(DeezerSource.PREFIX) ||
-            uri.startsWith(VkMusicSource.PREFIX)
+            uri.startsWith(EclipsePluginSource.PREFIX)
 
     suspend fun searchYouTubeMusic(query: String, limit: Int = 20): List<Track> = withContext(Dispatchers.IO) {
         ensureInitialized()
@@ -421,8 +421,8 @@ object NewPipeBridge {
         if (lazyUri.startsWith(DeezerSource.PREFIX)) {
             return@withContext DeezerSource.resolvePlayableUrl(lazyUri, forceRefresh, quality)
         }
-        if (lazyUri.startsWith(VkMusicSource.PREFIX)) {
-            return@withContext VkMusicSource.resolvePlayableUrl(lazyUri, forceRefresh)
+        if (lazyUri.startsWith(EclipsePluginSource.PREFIX)) {
+            return@withContext EclipsePluginManager.resolvePlayableUrl(lazyUri, forceRefresh, quality)
         }
         if (lazyUri.startsWith(PREFIX_YTVIDEO)) {
             val videoId = lazyUri.removePrefix(PREFIX_YTVIDEO).trim()
@@ -505,11 +505,11 @@ object NewPipeBridge {
         if (lazyUri.startsWith(DeezerSource.PREFIX)) {
             return@withContext DeezerSource.inspect(lazyUri)
         }
-        if (lazyUri.startsWith(VkMusicSource.PREFIX)) {
-            return@withContext VkMusicSource.inspect(lazyUri)
-        }
         if (lazyUri.startsWith(MonochromeTidalSource.PREFIX)) {
             return@withContext MonochromeTidalSource.inspect(lazyUri)
+        }
+        if (lazyUri.startsWith(EclipsePluginSource.PREFIX)) {
+            return@withContext EclipsePluginManager.inspect(lazyUri)
         }
 
         val provider = when {

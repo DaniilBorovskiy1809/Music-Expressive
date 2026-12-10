@@ -50,21 +50,22 @@ interface MusicSource {
  * Ошибка одного источника не ломает поиск по остальным.
  */
 class SourceRegistry(
-    private val sources: List<MusicSource>,
+    private val baseSources: List<MusicSource>,
+    private val dynamicSources: () -> List<MusicSource> = { emptyList() },
     private val disabledSourceIds: () -> Set<String> = { emptySet() },
 ) {
 
-    val all: List<MusicSource> get() = sources
+    val all: List<MusicSource> get() = baseSources + dynamicSources()
 
     fun isEnabled(source: MusicSource): Boolean =
         source.isAvailable && source.id !in disabledSourceIds()
 
-    val enabled: List<MusicSource> get() = sources.filter(::isEnabled)
+    val enabled: List<MusicSource> get() = all.filter(::isEnabled)
 
     /** Альбомы, уже найденные в поиске — чтобы экран альбома не терял обложку и год. */
     private val albumCache = ConcurrentHashMap<String, Album>()
 
-    fun byId(id: String): MusicSource? = sources.firstOrNull { it.id == id }
+    fun byId(id: String): MusicSource? = all.firstOrNull { it.id == id }
 
     fun knownAlbum(key: String): Album? = albumCache[key]
 
@@ -74,7 +75,7 @@ class SourceRegistry(
         limit: Int = 12,
         timeoutMs: Long = 20_000,
     ): List<Album> {
-        val targets = sources.filter { isEnabled(it) && (sourceId == null || sourceId == it.id) }
+        val targets = all.filter { isEnabled(it) && (sourceId == null || sourceId == it.id) }
         if (query.isBlank() || targets.isEmpty()) return emptyList()
 
         val found = coroutineScope {
@@ -130,7 +131,7 @@ class SourceRegistry(
         limit: Int = 10,
         timeoutMs: Long = 15_000,
     ): List<Artist> {
-        val targets = sources.filter { isEnabled(it) && (sourceId == null || sourceId == it.id) }
+        val targets = all.filter { isEnabled(it) && (sourceId == null || sourceId == it.id) }
         if (query.isBlank() || targets.isEmpty()) return emptyList()
 
         val found = coroutineScope {
@@ -243,7 +244,7 @@ class SourceRegistry(
         limit: Int = 25,
         timeoutMs: Long = 20_000,
     ): List<SearchGroup> {
-        val targets = sources.filter { isEnabled(it) && (sourceId == null || sourceId == it.id) }
+        val targets = all.filter { isEnabled(it) && (sourceId == null || sourceId == it.id) }
         if (query.isBlank() || targets.isEmpty()) return emptyList()
 
         return coroutineScope {
@@ -315,7 +316,7 @@ class SourceRegistry(
 
     /** Разбор ссылки всеми источниками, которые умеют это делать. */
     suspend fun resolveUrl(url: String, timeoutMs: Long = 30_000): List<SearchGroup> = coroutineScope {
-        sources.filter(::isEnabled)
+        all.filter(::isEnabled)
             .map { source ->
                 async {
                     try {

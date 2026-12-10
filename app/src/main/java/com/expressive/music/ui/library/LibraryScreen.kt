@@ -1,7 +1,9 @@
 package com.expressive.music.ui.library
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FolderSpecial
@@ -32,10 +35,14 @@ import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -51,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,6 +84,8 @@ import com.expressive.music.ui.components.TrackActionsMenu
 import com.expressive.music.ui.components.TrackRow
 import com.expressive.music.ui.components.WavyProgressIndicator
 import com.expressive.music.ui.theme.ExpressiveCorners
+import com.expressive.music.util.FileShare
+import com.expressive.music.util.ShareableAudio
 import kotlinx.coroutines.launch
 
 @Composable
@@ -92,9 +102,11 @@ fun LibraryScreen(
     viewModel: LibraryViewModel = viewModel(),
 ) {
     val container = LocalApp.current
+    val context = LocalContext.current
     val state by viewModel.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val favoriteIds by viewModel.favoritesFlow().collectAsStateWithLifecycle(initialValue = emptySet())
+    val downloadsById = remember(state.downloads) { state.downloads.associateBy { it.trackId } }
 
     var pickedTrack by remember { mutableStateOf<Track?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -103,22 +115,114 @@ fun LibraryScreen(
     var showCreateYandexDialog by remember { mutableStateOf(false) }
     var pendingDeleteYandex by remember { mutableStateOf<YandexRemotePlaylist?>(null) }
     var pendingRenameYandex by remember { mutableStateOf<YandexRemotePlaylist?>(null) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedTrackIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     LaunchedEffect(initialTab) { viewModel.setTab(initialTab) }
+    LaunchedEffect(state.tab) {
+        if (state.tab != LibraryTab.TRACKS && state.tab != LibraryTab.DOWNLOADS) {
+            selectionMode = false
+            selectedTrackIds = emptySet()
+        }
+    }
+
+    val shareableTracksMap = remember(state.tracks, downloadsById) {
+        state.tracks.mapNotNull { t ->
+            val uri = FileShare.localUriFor(t, downloadsById[t.id]) ?: return@mapNotNull null
+            t.id to ShareableAudio(t.title, t.displayArtist, uri)
+        }.toMap()
+    }
+    val shareableDownloadsMap = remember(state.downloads) {
+        state.downloads.mapNotNull { dl ->
+            if (dl.status != DownloadEntity.STATUS_DONE || dl.localUri.isNullOrBlank()) return@mapNotNull null
+            dl.trackId to ShareableAudio(dl.title, dl.artist, dl.localUri)
+        }.toMap()
+    }
+    val currentShareableMap = if (state.tab == LibraryTab.DOWNLOADS) shareableDownloadsMap else shareableTracksMap
 
     val tabItems = remember {
         LibraryTab.entries.map { ConnectedGroupItem(id = it.name, label = it.title) }
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Editorial header
-        Text(
-            text = "Медиатека",
-            style = MaterialTheme.typography.headlineLarge,
-            fontWeight = FontWeight.Black,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 12.dp),
-        )
+        // Editorial header + отправка локальных/скачанных файлов
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 12.dp, top = 20.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (selectionMode) "Выбрано: ${selectedTrackIds.size}" else "Медиатека",
+                style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.Black,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            if (selectionMode) {
+                IconButton(
+                    onClick = {
+                        selectedTrackIds = if (selectedTrackIds.size == currentShareableMap.size) {
+                            emptySet()
+                        } else {
+                            currentShareableMap.keys
+                        }
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SelectAll,
+                        contentDescription = "Выбрать все",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                IconButton(
+                    enabled = selectedTrackIds.isNotEmpty(),
+                    onClick = {
+                        val entries = selectedTrackIds.mapNotNull { currentShareableMap[it] }
+                        selectionMode = false
+                        selectedTrackIds = emptySet()
+                        scope.launch { FileShare.shareTracks(context, entries) }
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Share,
+                        contentDescription = "Отправить выбранные",
+                        tint = if (selectedTrackIds.isNotEmpty()) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        selectionMode = false
+                        selectedTrackIds = emptySet()
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Отмена",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else if ((state.tab == LibraryTab.TRACKS || state.tab == LibraryTab.DOWNLOADS) &&
+                currentShareableMap.isNotEmpty()
+            ) {
+                IconButton(
+                    onClick = {
+                        selectionMode = true
+                        selectedTrackIds = emptySet()
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Share,
+                        contentDescription = "Отправить файлы",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
 
         // Official M3 Expressive Connected Button Group replacing legacy ScrollableTabRow
         ConnectedButtonGroup(
@@ -205,6 +309,24 @@ fun LibraryScreen(
                         tracks = state.tracks,
                         favoriteIds = favoriteIds,
                         initialFavorites = initialFavorites,
+                        selectionMode = selectionMode,
+                        selectedIds = selectedTrackIds,
+                        shareableIds = shareableTracksMap.keys,
+                        onToggleSelect = { trackId ->
+                            if (trackId in shareableTracksMap) {
+                                selectedTrackIds = if (trackId in selectedTrackIds) {
+                                    selectedTrackIds - trackId
+                                } else {
+                                    selectedTrackIds + trackId
+                                }
+                            }
+                        },
+                        onEnterSelection = { trackId ->
+                            if (trackId in shareableTracksMap) {
+                                selectionMode = true
+                                selectedTrackIds = setOf(trackId)
+                            }
+                        },
                         onPlay = { index -> viewModel.play(state.tracks, index) },
                         onPlayNext = { track -> viewModel.playNext(track) },
                         onQueue = { track -> viewModel.addToQueue(track) },
@@ -294,6 +416,32 @@ fun LibraryScreen(
                     LibraryTab.DOWNLOADS -> {
                         DownloadsTab(
                             downloads = state.downloads,
+                            selectionMode = selectionMode,
+                            selectedIds = selectedTrackIds,
+                            onToggleSelect = { trackId ->
+                                if (trackId in shareableDownloadsMap) {
+                                    selectedTrackIds = if (trackId in selectedTrackIds) {
+                                        selectedTrackIds - trackId
+                                    } else {
+                                        selectedTrackIds + trackId
+                                    }
+                                }
+                            },
+                            onEnterSelection = { trackId ->
+                                if (trackId in shareableDownloadsMap) {
+                                    selectionMode = true
+                                    selectedTrackIds = setOf(trackId)
+                                }
+                            },
+                            onShareOne = { entity ->
+                                val uri = entity.localUri ?: return@DownloadsTab
+                                scope.launch {
+                                    FileShare.shareTracks(
+                                        context,
+                                        listOf(ShareableAudio(entity.title, entity.artist, uri)),
+                                    )
+                                }
+                            },
                             onOpen = { entity ->
                                 scope.launch {
                                     val saved = container?.library?.savedTrack(entity.trackId)
@@ -486,6 +634,11 @@ private fun TracksTab(
     tracks: List<Track>,
     favoriteIds: Set<String>,
     initialFavorites: Boolean,
+    selectionMode: Boolean,
+    selectedIds: Set<String>,
+    shareableIds: Set<String>,
+    onToggleSelect: (String) -> Unit,
+    onEnterSelection: (String) -> Unit,
     onPlay: (Int) -> Unit,
     onPlayNext: (Track) -> Unit,
     onQueue: (Track) -> Unit,
@@ -531,41 +684,62 @@ private fun TracksTab(
         ) {
             itemsIndexed(shown) { _, track ->
                 val originalIndex = tracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                val canShare = track.id in shareableIds
+                val isSelected = selectionMode && track.id in selectedIds
                 TrackRow(
                     track = track,
-                    onClick = { onPlay(originalIndex) },
+                    onClick = {
+                        if (selectionMode) {
+                            if (canShare) onToggleSelect(track.id)
+                        } else {
+                            onPlay(originalIndex)
+                        }
+                    },
+                    onLongClick = if (canShare && !selectionMode) {
+                        { onEnterSelection(track.id) }
+                    } else null,
                     isCurrent = playerState.current?.id == track.id,
                     isPlaying = playerState.current?.id == track.id && playerState.isPlaying,
+                    isSelected = isSelected,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
                     subtitle = if (track.album != null) "${track.displayArtist} · ${track.displayAlbum}"
                     else track.displayArtist,
                     trailing = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (favoriteIds.contains(track.id)) {
-                                Icon(
-                                    imageVector = Icons.Default.Favorite,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp),
+                        if (selectionMode) {
+                            if (canShare) {
+                                Checkbox(
+                                    checked = isSelected,
+                                    onCheckedChange = { onToggleSelect(track.id) },
                                 )
-                                Spacer(modifier = Modifier.width(4.dp))
                             }
-                            TrackActionsMenu(
-                                track = track,
-                                onPlayNext = { onPlayNext(track) },
-                                onAddToQueue = { onQueue(track) },
-                                onDownload = if (track.isLocal) null else ({ onDownload(track) }),
-                                onToggleFavorite = { onFavorite(track) },
-                                onAddToPlaylist = { onPickPlaylist(track) },
-                                onRemoveFromLibrary = if (
-                                    track.id.startsWith("local:") ||
-                                    track.id.startsWith("folder:")
-                                ) {
-                                    null
-                                } else {
-                                    { onRemoveFromLibrary(track) }
-                                },
-                            )
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (favoriteIds.contains(track.id)) {
+                                    Icon(
+                                        imageVector = Icons.Default.Favorite,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                }
+                                TrackActionsMenu(
+                                    track = track,
+                                    onPlayNext = { onPlayNext(track) },
+                                    onAddToQueue = { onQueue(track) },
+                                    onDownload = if (track.isLocal) null else ({ onDownload(track) }),
+                                    onToggleFavorite = { onFavorite(track) },
+                                    onAddToPlaylist = { onPickPlaylist(track) },
+                                    onRemoveFromLibrary = if (
+                                        track.id.startsWith("local:") ||
+                                        track.id.startsWith("folder:")
+                                    ) {
+                                        null
+                                    } else {
+                                        { onRemoveFromLibrary(track) }
+                                    },
+                                )
+                            }
                         }
                     },
                 )
@@ -684,9 +858,15 @@ private fun ArtistGridCard(artist: Artist, onClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DownloadsTab(
     downloads: List<DownloadEntity>,
+    selectionMode: Boolean,
+    selectedIds: Set<String>,
+    onToggleSelect: (String) -> Unit,
+    onEnterSelection: (String) -> Unit,
+    onShareOne: (DownloadEntity) -> Unit,
     onOpen: (DownloadEntity) -> Unit,
     onCancel: (String) -> Unit,
     onDelete: (String) -> Unit,
@@ -707,12 +887,29 @@ private fun DownloadsTab(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(downloads, key = { it.trackId }) { item ->
+            val isDone = item.status == DownloadEntity.STATUS_DONE && !item.localUri.isNullOrBlank()
+            val isSelected = selectionMode && item.trackId in selectedIds
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(ExpressiveCorners.LargeIncreased))
-                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                    .clickable(enabled = item.status == DownloadEntity.STATUS_DONE) { onOpen(item) }
+                    .background(
+                        if (isSelected) MaterialTheme.colorScheme.secondaryContainer
+                        else MaterialTheme.colorScheme.surfaceContainer,
+                    )
+                    .combinedClickable(
+                        enabled = if (selectionMode) isDone else item.status == DownloadEntity.STATUS_DONE,
+                        onClick = {
+                            if (selectionMode) {
+                                if (isDone) onToggleSelect(item.trackId)
+                            } else {
+                                onOpen(item)
+                            }
+                        },
+                        onLongClick = if (isDone && !selectionMode) {
+                            { onEnterSelection(item.trackId) }
+                        } else null,
+                    )
                     .padding(horizontal = 14.dp, vertical = 12.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -737,21 +934,38 @@ private fun DownloadsTab(
                             maxLines = 1,
                         )
                     }
-                    if (item.status == DownloadEntity.STATUS_DONE) {
-                        Icon(
-                            imageVector = Icons.Default.FolderSpecial,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    TextButton(onClick = { pendingDelete = item.trackId }) {
-                        Text(
-                            text = "Удалить",
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.labelMedium,
-                        )
+                    if (selectionMode) {
+                        if (isDone) {
+                            Checkbox(
+                                checked = isSelected,
+                                onCheckedChange = { onToggleSelect(item.trackId) },
+                            )
+                        }
+                    } else {
+                        if (isDone) {
+                            IconButton(onClick = { onShareOne(item) }) {
+                                Icon(
+                                    imageVector = Icons.Default.Share,
+                                    contentDescription = "Отправить файл",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Default.FolderSpecial,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        TextButton(onClick = { pendingDelete = item.trackId }) {
+                            Text(
+                                text = "Удалить",
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
                     }
                 }
                 if (item.status == DownloadEntity.STATUS_RUNNING || item.status == DownloadEntity.STATUS_QUEUED) {

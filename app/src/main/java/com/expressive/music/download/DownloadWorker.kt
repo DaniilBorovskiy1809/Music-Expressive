@@ -17,6 +17,7 @@ import com.expressive.music.MusicApp
 import com.expressive.music.data.db.DownloadEntity
 import com.expressive.music.data.db.SavedTrackEntity
 import com.expressive.music.data.net.Http
+import com.expressive.music.data.source.EclipsePluginManager
 import com.expressive.music.data.source.NewPipeBridge
 import com.expressive.music.data.source.StreamQuality
 import com.expressive.music.playback.DeezerDataSource
@@ -341,6 +342,9 @@ class DownloadWorker(
         if (resolvedUrl.contains("googlevideo.com") || resolvedUrl.contains("youtube.com")) {
             builder.header("Referer", "https://www.youtube.com/")
             builder.header("Origin", "https://www.youtube.com")
+        }
+        EclipsePluginManager.headersForResolvedUrl(resolvedUrl).forEach { (k, v) ->
+            builder.header(k, v)
         }
         val call = Http.downloadClient.newCall(builder.build())
         activeCall = call

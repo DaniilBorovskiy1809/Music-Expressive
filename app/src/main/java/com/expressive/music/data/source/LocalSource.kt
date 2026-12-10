@@ -251,7 +251,7 @@ class LocalSource(
                 album = album,
                 albumKey = album?.let { syntheticAlbumKey(it, artist) },
                 durationMs = duration?.takeIf { it > 0 },
-                artworkUri = null,
+                artworkUri = LocalAudioInspector.buildLocalArtUri(uri.toString()),
                 playbackUri = uri.toString(),
                 sourceId = id,
                 sourceName = this@LocalSource.title,
@@ -357,12 +357,11 @@ class LocalSource(
                 val path = pathIdx.takeIf { it >= 0 }?.let { cursor.getString(it) }
                 val mime = mimeIdx.takeIf { it >= 0 }?.let { cursor.getString(it) }
 
-                val artwork = if (albumId > 0) {
-                    ContentUris.withAppendedId(
-                        Uri.parse("content://media/external/audio/albumart"),
-                        albumId,
-                    ).toString()
-                } else null
+                val playbackUri = ContentUris.withAppendedId(uri, mediaId).toString()
+                val artwork = LocalAudioInspector.buildLocalArtUri(
+                    playbackUri = playbackUri,
+                    albumId = albumId.takeIf { it > 0 },
+                )
 
                 result += Track(
                     id = "local:$mediaId",
@@ -372,7 +371,7 @@ class LocalSource(
                     albumKey = albumId.takeIf { it > 0 }?.let { Album.localKey(it) },
                     durationMs = duration,
                     artworkUri = artwork,
-                    playbackUri = ContentUris.withAppendedId(uri, mediaId).toString(),
+                    playbackUri = playbackUri,
                     sourceId = id,
                     sourceName = this.title,
                     trackNumber = trackNo,

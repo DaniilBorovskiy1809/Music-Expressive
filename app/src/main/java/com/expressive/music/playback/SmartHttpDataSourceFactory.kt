@@ -11,6 +11,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import com.expressive.music.data.net.Http
+import com.expressive.music.data.source.EclipsePluginManager
 
 /**
  * HTTP-заголовки для конкретных источников + прозрачная расшифровка Deezer.
@@ -65,8 +66,10 @@ class SmartHttpDataSourceFactory(
             } else {
                 emptyMap()
             }
+            val eclipseHeaders = EclipsePluginManager.headersForResolvedUrl(dataSpec.uri.toString())
+            val mergedHeaders = if (eclipseHeaders.isEmpty()) headers else eclipseHeaders + headers
             val length = active.open(
-                if (headers.isEmpty()) dataSpec else dataSpec.withAdditionalHeaders(headers),
+                if (mergedHeaders.isEmpty()) dataSpec else dataSpec.withAdditionalHeaders(mergedHeaders),
             )
             transferStarted(dataSpec)
             started = true

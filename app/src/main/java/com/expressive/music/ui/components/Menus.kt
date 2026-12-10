@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -72,6 +73,8 @@ import com.expressive.music.data.source.StreamQuality
 import com.expressive.music.ui.LocalAlbumNavigation
 import com.expressive.music.ui.LocalApp
 import com.expressive.music.ui.theme.ExpressiveCorners
+import com.expressive.music.util.FileShare
+import com.expressive.music.util.ShareableAudio
 import com.expressive.music.util.TrackLinks
 import com.expressive.music.util.formatDuration
 import java.util.Locale
@@ -181,6 +184,27 @@ fun TrackActionsMenu(
                 leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
                 onClick = { expanded = false; showInfo = true },
             )
+            FileShare.localUriFor(track, downloadRow)?.let { shareUri ->
+                DropdownMenuItem(
+                    text = { Text("Отправить файл") },
+                    leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
+                    onClick = {
+                        expanded = false
+                        scope.launch {
+                            FileShare.shareTracks(
+                                context,
+                                listOf(
+                                    ShareableAudio(
+                                        title = track.title,
+                                        artist = track.displayArtist,
+                                        localUri = shareUri,
+                                    ),
+                                ),
+                            )
+                        }
+                    },
+                )
+            }
             if (onAddToPlaylist != null) {
                 DropdownMenuItem(
                     text = { Text("Добавить в плейлист") },
@@ -380,14 +404,23 @@ fun TrackInfoContent(
     var loading by remember(track.playbackUri) { mutableStateOf(true) }
     var failed by remember(track.playbackUri) { mutableStateOf(false) }
     val container = LocalApp.current
+    val context = LocalContext.current
     val downloadRow by remember(container, track.id) {
         container?.downloads?.observeTrack(track.id) ?: flowOf(null)
     }.collectAsStateWithLifecycle(initialValue = null)
+    val playerState by remember(container) {
+        container?.player?.state ?: flowOf(com.expressive.music.playback.PlayerUiState())
+    }.collectAsStateWithLifecycle(initialValue = com.expressive.music.playback.PlayerUiState())
+    val activeFormat = playerState.audioFormat?.takeIf { it.trackId == track.id }
 
-    LaunchedEffect(track.playbackUri) {
-        loading = true
+    LaunchedEffect(track.playbackUri, activeFormat) {
+        if (probe == null) {
+            loading = true
+        }
         failed = false
-        val result = runCatching { StreamInspector.inspect(track) }.getOrNull()
+        val result = runCatching {
+            StreamInspector.inspect(context, track, activeFormat)
+        }.getOrNull()
         probe = result
         failed = result == null
         loading = false

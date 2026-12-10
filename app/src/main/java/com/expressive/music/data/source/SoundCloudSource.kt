@@ -553,16 +553,25 @@ class SoundCloudSource : MusicSource {
             val mime = format?.textOf("mime_type").orEmpty().lowercase()
             val preset = item.textOf("preset").orEmpty().lowercase()
             return when {
+                mime.contains("opus") || preset.contains("opus") -> "Opus"
+                mime.contains("ogg") -> "OGG"
                 mime.contains("mp4") || preset.contains("aac") -> "AAC"
                 mime.contains("mpeg") || preset.contains("mp3") -> "MP3"
                 else -> item.textOf("quality")?.uppercase()
             }
         }
 
-        private fun transcodingBitrate(item: JsonObject): Int? =
+        private fun transcodingBitrate(item: JsonObject): Int? {
+            val preset = item.textOf("preset").orEmpty().lowercase()
             Regex("""(\d{2,3})k""", RegexOption.IGNORE_CASE)
-                .find(item.textOf("preset").orEmpty())
-                ?.groupValues?.getOrNull(1)?.toIntOrNull()
+                .find(preset)
+                ?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+            return when {
+                preset.contains("opus_0_0") -> 64
+                preset.contains("abr_sq") || item.textOf("quality") == "sq" -> 128
+                else -> null
+            }
+        }
 
         private fun transcodingScore(item: JsonObject): Int {
             val protocol = (item["format"] as? JsonObject)?.textOf("protocol").orEmpty()

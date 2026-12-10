@@ -166,22 +166,25 @@ fun SectionHeader(
  * Основной элемент списка треков.
  * Внешнее скругление 16dp + padding 8dp -> концентрическое внутреннее скругление обложки 8dp.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TrackRow(
     track: Track,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
     isPlaying: Boolean = false,
     isCurrent: Boolean = false,
+    isSelected: Boolean = false,
     index: Int? = null,
     subtitle: String? = null,
     trailing: @Composable () -> Unit = { DefaultMoreIcon() },
 ) {
     val containerColor by animateColorAsState(
-        targetValue = if (isCurrent) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-        } else {
-            Color.Transparent
+        targetValue = when {
+            isSelected -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+            isCurrent -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+            else -> Color.Transparent
         },
         animationSpec = ExpressiveMotion.fastEffects(),
         label = "trackRowBg",
@@ -202,7 +205,10 @@ fun TrackRow(
             .defaultMinSize(minHeight = 64.dp)
             .clip(RoundedCornerShape(ExpressiveCorners.Large))
             .background(containerColor)
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

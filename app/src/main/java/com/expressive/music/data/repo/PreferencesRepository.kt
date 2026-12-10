@@ -17,7 +17,7 @@ import com.expressive.music.data.source.MonochromeTidalSource
 import com.expressive.music.data.source.StreamQuality
 import com.expressive.music.data.source.StreamQualityHolder
 import com.expressive.music.data.source.DeezerSession
-import com.expressive.music.data.source.VkSession
+import com.expressive.music.data.source.EclipsePluginConfig
 import com.expressive.music.data.source.YandexMusicSource
 import com.expressive.music.data.source.YandexSession
 import com.expressive.music.playback.AudioEffectsManager
@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 
@@ -94,8 +95,6 @@ class PreferencesRepository(private val context: Context) {
     private val keyParallelDownloads = booleanPreferencesKey("parallel_downloads")
     private val keyYandexToken = stringPreferencesKey("yandex_token")
     private val keyDeezerArl = stringPreferencesKey("deezer_arl")
-    private val keyVkToken = stringPreferencesKey("vk_token")
-    private val keyVkCookies = stringPreferencesKey("vk_cookies")
     private val keyLocalFolders = stringSetPreferencesKey("local_folders")
     private val keyLocalFoldersOnly = booleanPreferencesKey("local_folders_only")
     private val keyThemeMode = stringPreferencesKey("theme_mode")
@@ -103,6 +102,8 @@ class PreferencesRepository(private val context: Context) {
     private val keyPureBlack = booleanPreferencesKey("pure_black")
     private val keyWavySeekBar = booleanPreferencesKey("wavy_seek_bar")
     private val keyDisabledSources = stringSetPreferencesKey("disabled_sources")
+    private val keyDefaultSearchSource = stringPreferencesKey("default_search_source")
+    private val keyEclipsePlugins = stringPreferencesKey("eclipse_plugins_json")
     private val keyDownloadFolder = stringPreferencesKey("download_folder")
     private val keySleepFade = booleanPreferencesKey("sleep_fade")
     private val keySleepShake = booleanPreferencesKey("sleep_shake")
@@ -110,6 +111,7 @@ class PreferencesRepository(private val context: Context) {
     private val keyLastBackupAt = longPreferencesKey("last_backup_at")
 
     private val countMapSerializer = MapSerializer(String.serializer(), Int.serializer())
+    private val eclipseListSerializer = ListSerializer(EclipsePluginConfig.serializer())
 
     @Volatile
     var showLocalDeviceMusicCached: Boolean = false
@@ -187,16 +189,6 @@ class PreferencesRepository(private val context: Context) {
         }
         .distinctUntilChanged()
 
-    /** access_token VK Музыки. */
-    val vkToken: Flow<String?> = context.settingsStore.data
-        .map { prefs ->
-            val value = prefs[keyVkToken]?.trim()?.takeIf { it.isNotBlank() }
-            VkSession.token = value
-            VkSession.cookies = prefs[keyVkCookies]?.trim()?.takeIf { it.isNotBlank() }
-            value
-        }
-        .distinctUntilChanged()
-
     /** SAF-деревья локальных папок, добавленных пользователем. */
     val localFolders: Flow<List<String>> = context.settingsStore.data
         .map { prefs ->
@@ -234,6 +226,23 @@ class PreferencesRepository(private val context: Context) {
             disabledSourcesCached = value
             value
         }
+
+    /** Источник поиска по умолчанию (`null` — мультипоиск по всем включённым). */
+    val defaultSearchSource: Flow<String?> = context.settingsStore.data
+        .map { prefs ->
+            prefs[keyDefaultSearchSource]?.trim()?.takeIf { it.isNotBlank() && it != "all" }
+        }
+        .distinctUntilChanged()
+
+    /** Установленные плагины Eclipse. */
+    val eclipsePlugins: Flow<List<EclipsePluginConfig>> = context.settingsStore.data
+        .map { prefs ->
+            val raw = prefs[keyEclipsePlugins]
+            if (raw.isNullOrBlank()) emptyList()
+            else runCatching { Http.json.decodeFromString(eclipseListSerializer, raw) }
+                .getOrDefault(emptyList())
+        }
+        .distinctUntilChanged()
 
     val downloadFolder: Flow<String> = context.settingsStore.data
         .map { prefs ->
@@ -407,42 +416,6 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
-    /** Ручной access_token VK (без cookie-сессии WebView). */
-    suspend fun setVkToken(token: String?) {
-        val raw = token?.trim().orEmpty()
-        val normalized = Regex("""(?:^|&)access_token=([^&]+)""")
-            .find(raw)?.groupValues?.getOrNull(1)
-            ?.trim()
-            ?.takeIf { it.isNotBlank() }
-            ?: raw.takeIf { it.isNotBlank() && !it.contains("access_token=") }
-        VkSession.token = normalized
-        VkSession.cookies = null
-        VkSession.invalidate()
-        runCatching {
-            context.settingsStore.edit { prefs ->
-                if (normalized == null) prefs.remove(keyVkToken)
-                else prefs[keyVkToken] = normalized
-                prefs.remove(keyVkCookies)
-            }
-        }
-    }
-
-    /** Результат входа через WebView: access_token и cookie для автообновления. */
-    suspend fun setVkSession(token: String, cookies: String) {
-        val normalizedToken = token.trim().takeIf { it.isNotBlank() } ?: return
-        val normalizedCookies = cookies.trim().takeIf { it.isNotBlank() }
-        VkSession.token = normalizedToken
-        VkSession.cookies = normalizedCookies
-        VkSession.invalidate()
-        runCatching {
-            context.settingsStore.edit { prefs ->
-                prefs[keyVkToken] = normalizedToken
-                if (normalizedCookies == null) prefs.remove(keyVkCookies)
-                else prefs[keyVkCookies] = normalizedCookies
-            }
-        }
-    }
-
     suspend fun setLocalFolders(uris: Collection<String>) {
         val normalized = uris.map { it.trim() }.filter { it.isNotBlank() }.toSet()
         localFoldersCached = normalized
@@ -472,8 +445,6 @@ class PreferencesRepository(private val context: Context) {
     suspend fun yandexTokenOnce(): String? = yandexToken.first()
 
     suspend fun deezerArlOnce(): String? = deezerArl.first()
-
-    suspend fun vkTokenOnce(): String? = vkToken.first()
 
     suspend fun localFoldersOnce(): Set<String> = localFolders.first().toSet()
 
@@ -609,6 +580,30 @@ class PreferencesRepository(private val context: Context) {
             }
         }
     }
+
+    suspend fun setDefaultSearchSource(sourceId: String?) {
+        val normalized = sourceId?.trim()?.takeIf { it.isNotBlank() && it != "all" }
+        runCatching {
+            context.settingsStore.edit { prefs ->
+                if (normalized == null) prefs.remove(keyDefaultSearchSource)
+                else prefs[keyDefaultSearchSource] = normalized
+            }
+        }
+    }
+
+    suspend fun defaultSearchSourceOnce(): String? = defaultSearchSource.first()
+
+    suspend fun setEclipsePlugins(plugins: List<EclipsePluginConfig>) {
+        val encoded = Http.json.encodeToString(eclipseListSerializer, plugins)
+        runCatching {
+            context.settingsStore.edit { prefs ->
+                if (plugins.isEmpty()) prefs.remove(keyEclipsePlugins)
+                else prefs[keyEclipsePlugins] = encoded
+            }
+        }
+    }
+
+    suspend fun eclipsePluginsOnce(): List<EclipsePluginConfig> = eclipsePlugins.first()
 
     suspend fun setDownloadFolder(folder: String) {
         val normalized = folder.trim()

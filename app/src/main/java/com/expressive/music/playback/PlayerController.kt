@@ -3,13 +3,18 @@ package com.expressive.music.playback
 import android.content.ComponentName
 import android.content.Context
 import android.view.TextureView
+import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.expressive.music.data.model.Track
 import com.expressive.music.data.repo.PreferencesRepository
+import com.expressive.music.data.source.AudioFormatSnapshot
+import com.expressive.music.data.source.LocalAudioInspector
 import com.expressive.music.data.source.NewPipeBridge
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -42,6 +47,7 @@ data class PlayerUiState(
     val sleepTimerRemainingMs: Long? = null,
     val sleepTimerEndOfTrack: Boolean = false,
     val sleepTimerExpired: Boolean = false,
+    val audioFormat: AudioFormatSnapshot? = null,
     val error: String? = null,
 ) {
     val hasTrack: Boolean get() = current != null
@@ -172,7 +178,8 @@ class PlayerController(
         if (tracks.isEmpty()) return
         val index = startIndex.coerceIn(0, tracks.lastIndex)
         val needsResolve = tracks.any { NewPipeBridge.isLazyUri(it.playbackUri) }
-        if (!needsResolve) {
+        val needsLocalArt = LocalAudioInspector.isLocalArtUri(tracks[index].artworkUri)
+        if (!needsResolve && !needsLocalArt) {
             c.shuffleModeEnabled = shuffle
             c.setMediaItems(tracks.map(TrackCodec::toMediaItem), index, 0L)
             c.prepare()
@@ -181,14 +188,26 @@ class PlayerController(
             return
         }
 
-        // Мгновенно показываем выбранный трек в UI и асинхронно получаем прямой аудиопоток
+        // Мгновенно показываем выбранный трек в UI и асинхронно получаем прямой аудиопоток/обложку
         playResolveJob?.cancel()
         _state.update { it.copy(current = tracks[index], queue = tracks, queueIndex = index, error = null) }
         playResolveJob = scope.launch {
-            val primary = NewPipeBridge.resolveTrack(tracks[index])
-            if (NewPipeBridge.isLazyUri(primary.playbackUri)) {
+            val resolvedStream = if (NewPipeBridge.isLazyUri(tracks[index].playbackUri)) {
+                NewPipeBridge.resolveTrack(tracks[index])
+            } else {
+                tracks[index]
+            }
+            if (NewPipeBridge.isLazyUri(resolvedStream.playbackUri)) {
                 _state.update { it.copy(error = "Не удалось получить аудиопоток трека") }
                 return@launch
+            }
+            val primary = if (LocalAudioInspector.isLocalArtUri(resolvedStream.artworkUri)) {
+                val fileArt = withContext(Dispatchers.IO) {
+                    LocalAudioInspector.resolvePlayableArtUri(appContext, resolvedStream.artworkUri)
+                }
+                if (fileArt != null) resolvedStream.copy(artworkUri = fileArt) else resolvedStream
+            } else {
+                resolvedStream
             }
             val updated = tracks.toMutableList()
             updated[index] = primary
@@ -490,6 +509,7 @@ class PlayerController(
         val queue = items.mapNotNull { TrackCodec.fromMediaItem(it) }
         val index = c.currentMediaItemIndex
         val current = items.getOrNull(index)?.let { TrackCodec.fromMediaItem(it) }
+        val audioFormat = current?.let { extractAudioFormat(c, it.id) }
 
         _state.update {
             it.copy(
@@ -503,6 +523,7 @@ class PlayerController(
                 repeatMode = c.repeatMode,
                 queue = queue,
                 queueIndex = if (index in queue.indices) index else -1,
+                audioFormat = audioFormat ?: it.audioFormat?.takeIf { af -> af.trackId == current?.id },
                 isConnected = true,
             )
         }
@@ -513,6 +534,37 @@ class PlayerController(
                 onTrackChanged?.invoke(track)
             }
         }
+    }
+
+    private fun extractAudioFormat(player: Player, trackId: String): AudioFormatSnapshot? {
+        for (group in player.currentTracks.groups) {
+            if (group.type != C.TRACK_TYPE_AUDIO || !group.isSelected) continue
+            for (i in 0 until group.length) {
+                if (!group.isTrackSelected(i)) continue
+                val fmt = group.getTrackFormat(i)
+                val codec = fmt.sampleMimeType?.let(LocalAudioInspector::formatMimeToCodec)
+                    ?: fmt.codecs?.uppercase()?.takeIf { it.isNotBlank() }
+                val bitrate = fmt.bitrate.takeIf { it != Format.NO_VALUE && it > 0 }?.div(1000)
+                val sampleRate = fmt.sampleRate.takeIf { it != Format.NO_VALUE && it > 0 }
+                val bitDepth = when (fmt.pcmEncoding) {
+                    C.ENCODING_PCM_8BIT -> 8
+                    C.ENCODING_PCM_16BIT -> 16
+                    C.ENCODING_PCM_24BIT -> 24
+                    C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT -> 32
+                    else -> null
+                }
+                if (codec != null || bitrate != null || sampleRate != null || bitDepth != null) {
+                    return AudioFormatSnapshot(
+                        trackId = trackId,
+                        codec = codec,
+                        bitrateKbps = bitrate,
+                        sampleRateHz = sampleRate,
+                        bitDepth = bitDepth,
+                    )
+                }
+            }
+        }
+        return null
     }
 
     private var lastNotifiedTrackId: String? = null

@@ -13,6 +13,7 @@ import com.expressive.music.data.repo.YandexPlaylistRepository
 import com.expressive.music.data.source.ArchiveSource
 import com.expressive.music.data.source.AudiusSource
 import com.expressive.music.data.source.DeezerSource
+import com.expressive.music.data.source.EclipsePluginManager
 import com.expressive.music.data.source.FeedSource
 import com.expressive.music.data.source.ITunesSource
 import com.expressive.music.data.source.LocalSource
@@ -20,7 +21,6 @@ import com.expressive.music.data.source.MonochromeTidalSource
 import com.expressive.music.data.source.MusicSource
 import com.expressive.music.data.source.SoundCloudSource
 import com.expressive.music.data.source.SourceRegistry
-import com.expressive.music.data.source.VkMusicSource
 import com.expressive.music.data.source.WebPageSource
 import com.expressive.music.data.source.YandexMusicSource
 import com.expressive.music.data.source.YouTubeMusicSource
@@ -53,17 +53,16 @@ class AppContainer(context: Context) {
 
     val deezerSource: DeezerSource = DeezerSource()
 
-    val vkMusicSource: VkMusicSource = VkMusicSource()
-
     val itunesSource: ITunesSource = ITunesSource()
 
     val archiveSource: ArchiveSource = ArchiveSource()
+
+    val eclipseManager: EclipsePluginManager = EclipsePluginManager(preferences)
 
     val sources: List<MusicSource> = listOf(
         MonochromeTidalSource(),
         yandexMusicSource,
         deezerSource,
-        vkMusicSource,
         ytMusicSource,
         SoundCloudSource(),
         AudiusSource(),
@@ -73,9 +72,11 @@ class AppContainer(context: Context) {
         FeedSource(),
     )
 
-    val registry: SourceRegistry = SourceRegistry(sources) {
-        preferences.disabledSourcesCached
-    }
+    val registry: SourceRegistry = SourceRegistry(
+        baseSources = sources,
+        dynamicSources = { eclipseManager.sources },
+        disabledSourceIds = { preferences.disabledSourcesCached },
+    )
 
     val covers: CoverStore = CoverStore(appContext, database.covers())
 

@@ -63,34 +63,6 @@ interface DeezerApi {
     ): Response<JsonObject>
 }
 
-interface VkApi {
-    @GET("method/audio.search")
-    suspend fun search(
-        @Query("q") query: String,
-        @Query("search_own") searchOwn: Int = 0,
-        @Query("performer_only") performerOnly: Int = 0,
-        @Query("count") count: Int,
-        @Query("access_token") token: String,
-        @Query("v") version: String = "5.291",
-    ): JsonObject
-
-    @GET("method/audio.getById")
-    suspend fun byId(
-        @Query("audios") audios: String,
-        @Query("access_token") token: String,
-        @Query("v") version: String = "5.291",
-    ): JsonObject
-
-    @GET("method/audio.get")
-    suspend fun audios(
-        @Query("owner_id") ownerId: Long,
-        @Query("album_id") albumId: Long,
-        @Query("count") count: Int = 200,
-        @Query("access_token") token: String,
-        @Query("v") version: String = "5.291",
-    ): JsonObject
-}
-
 interface LrclibApiService {
     @GET("api/get")
     suspend fun get(
@@ -161,7 +133,6 @@ interface YandexLyricsApiService {
 object ApiServices {
     val itunes: ITunesApi by lazy { NetworkModule.create("https://itunes.apple.com/").create(ITunesApi::class.java) }
     val deezer: DeezerApi by lazy { NetworkModule.create("https://api.deezer.com/").create(DeezerApi::class.java) }
-    val vk: VkApi by lazy { NetworkModule.create("https://api.vk.com/").create(VkApi::class.java) }
     val audius: AudiusApi by lazy {
         NetworkModule.create("https://discoveryprovider.audius.co/").create(AudiusApi::class.java)
     }
