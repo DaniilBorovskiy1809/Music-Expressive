@@ -206,7 +206,7 @@ object DemoSeeder {
 
             val playlists = db.playlists()
             val existing = playlists.getAll().associateBy { it.name }
-            fun seedPlaylist(name: String, ageMs: Long, indexes: List<Int>) {
+            suspend fun seedPlaylist(name: String, ageMs: Long, indexes: List<Int>) {
                 val entity = existing[name] ?: PlaylistEntity(
                     name = name,
                     createdAt = now - ageMs,
