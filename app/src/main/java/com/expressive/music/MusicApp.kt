@@ -6,6 +6,7 @@ import coil.ImageLoaderFactory
 import com.expressive.music.data.net.Http
 import com.expressive.music.data.source.EclipsePluginManager
 import com.expressive.music.data.source.LocalArtFetcher
+import com.expressive.music.demo.DemoSeeder
 import com.expressive.music.di.AppContainer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,6 +48,12 @@ class MusicApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+
+        if (BuildConfig.DEMO_BUILD) {
+            appScope.launch {
+                DemoSeeder.seedIfNeeded(this@MusicApp, container)
+            }
+        }
 
         // прогреваем флаг видимости локальных файлов устройства
         appScope.launch {

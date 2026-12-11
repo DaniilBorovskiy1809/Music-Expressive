@@ -22,6 +22,7 @@ android {
         targetSdk = 35
         versionCode = 32
         versionName = "3.2.12-test"
+        buildConfigField("boolean", "DEMO_BUILD", "false")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -62,6 +63,13 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+        }
+        create("demo") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".demo"
+            versionNameSuffix = "-demo"
+            signingConfig = signingConfigs.getByName("debug")
+            buildConfigField("boolean", "DEMO_BUILD", "true")
         }
     }
 

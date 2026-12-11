@@ -234,6 +234,17 @@ class PlayerController(
         playAll(if (queue.isEmpty()) listOf(track) else queue, index)
     }
 
+    /** Готовит очередь и показывает текущий трек, не запуская воспроизведение. */
+    fun prepareAll(tracks: List<Track>, startIndex: Int = 0) {
+        val c = controller ?: return
+        if (tracks.isEmpty()) return
+        val index = startIndex.coerceIn(0, tracks.lastIndex)
+        c.setMediaItems(tracks.map(TrackCodec::toMediaItem), index, 0L)
+        c.prepare()
+        c.pause()
+        sync()
+    }
+
     fun playFromQueue(index: Int) {
         val c = controller ?: return
         val item = if (index in 0 until c.mediaItemCount) TrackCodec.fromMediaItem(c.getMediaItemAt(index)) else null

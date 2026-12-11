@@ -533,6 +533,23 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    /** Заполняет статистику готовым срезом (используется демо-сборкой). */
+    suspend fun seedListeningStats(
+        totalPlays: Int,
+        totalListenMs: Long,
+        artistCounts: Map<String, Int>,
+        trackCounts: Map<String, Int>,
+    ) {
+        runCatching {
+            context.settingsStore.edit { prefs ->
+                prefs[keyTotalPlays] = totalPlays
+                prefs[keyTotalListenMs] = totalListenMs
+                prefs[keyArtistCounts] = Http.json.encodeToString(countMapSerializer, artistCounts)
+                prefs[keyTrackCounts] = Http.json.encodeToString(countMapSerializer, trackCounts)
+            }
+        }
+    }
+
     suspend fun dislikedIdsOnce(): Set<String> = dislikedIds.first()
 
     suspend fun addDislike(trackId: String) {

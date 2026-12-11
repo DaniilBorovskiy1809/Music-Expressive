@@ -1,0 +1,55 @@
+name: Demo APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ hammam ]
+    paths:
+      - "app/**"
+      - ".github/workflows/demo.yml"
+
+permissions:
+  contents: read
+
+env:
+  GRADLE_VERSION: "8.11.1"
+
+jobs:
+  build-demo:
+    name: Собрать demo APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+
+      - name: Сгенерировать Gradle wrapper
+        run: gradle wrapper --gradle-version "$GRADLE_VERSION" --distribution-type bin
+
+      - name: Собрать demo APK
+        run: ./gradlew --no-daemon --stacktrace assembleDemo
+
+      - name: Подготовить артефакт
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/demo/*.apk "dist/ExpressiveMusic-Demo.apk"
+          ls -lh dist
+
+      - name: Загрузить demo APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ExpressiveMusic-Demo-${{ github.sha }}
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 14
