@@ -345,7 +345,7 @@ class YandexMusicSource : MusicSource {
                     codec = codec,
                     bitrateKbps = info.bitrateKbps.takeIf { it > 0 },
                 )
-            }.distinctBy { "${it.codec}:${it.bitrateKbps}:${it.preview}:${it.label}" }
+            }.distinctBy { "${it.codec}:${it.bitrateKbps}:${it.hint.contains("30 сек")}:${it.label}" }
                 .sortedWith(
                     compareBy<DownloadOption> { it.hint.contains("30 сек") }
                         .thenByDescending { it.codec?.contains("flac", ignoreCase = true) == true }
