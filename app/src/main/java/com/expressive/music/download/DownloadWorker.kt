@@ -24,7 +24,9 @@ import com.expressive.music.data.source.EclipsePluginManager
 import com.expressive.music.data.source.NewPipeBridge
 import com.expressive.music.data.source.SourceRegistry
 import com.expressive.music.data.source.StreamQuality
+import com.expressive.music.data.source.YandexMusicSource
 import com.expressive.music.playback.DeezerDataSource
+import com.expressive.music.playback.YandexDataSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -133,10 +135,16 @@ class DownloadWorker(
                 registry = container.registry,
             )
 
-            // Deezer отдаёт BF_CBC_STRIPE-поток. Скачиваем через тот же
-            // расшифровывающий DataSource, что и плеер, иначе файл будет битым.
-            if (resolvedUrl.contains("#deezer=")) {
-                val source = DeezerDataSource(Http.downloadClient)
+            // Deezer (BF_CBC_STRIPE) и Яндекс encraw (AES-128-CTR) отдают
+            // зашифрованный поток. Скачиваем через тот же расшифровывающий
+            // DataSource, что и плеер, иначе файл будет битым.
+            val isYandexEncrypted = resolvedUrl.contains(YandexMusicSource.ENCRYPTED_FRAGMENT)
+            if (resolvedUrl.contains("#deezer=") || isYandexEncrypted) {
+                val source = if (isYandexEncrypted) {
+                    YandexDataSource(Http.downloadClient)
+                } else {
+                    DeezerDataSource(Http.downloadClient)
+                }
                 try {
                     val spec = DataSpec.Builder()
                         .setUri(Uri.parse(resolvedUrl))

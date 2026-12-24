@@ -90,7 +90,8 @@ object StreamInspector {
                 (merged.bitrateKbps == null && merged.sampleRateHz == null)
             val resolvedUrl = merged.resolvedUrl
             if (needsMoreDetails && !resolvedUrl.isNullOrBlank() && Http.isHttpUrl(resolvedUrl) &&
-                !resolvedUrl.contains("#deezer=")
+                !resolvedUrl.contains("#deezer=") &&
+                !resolvedUrl.contains(YandexMusicSource.ENCRYPTED_FRAGMENT)
             ) {
                 val httpExtra = runCatching {
                     withTimeoutOrNull(5_000L) {

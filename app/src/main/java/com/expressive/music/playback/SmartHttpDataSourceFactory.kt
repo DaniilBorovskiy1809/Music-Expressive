@@ -43,6 +43,7 @@ class SmartHttpDataSourceFactory(
             close()
             val scheme = dataSpec.uri.scheme.orEmpty().lowercase()
             val active = when {
+                YandexDataSource.isEncrypted(dataSpec.uri) -> YandexDataSource()
                 DeezerDataSource.isEncrypted(dataSpec.uri) -> DeezerDataSource()
                 scheme == "http" || scheme == "https" -> httpFactory.createDataSource()
                 else -> DefaultDataSource.Factory(context, httpFactory).createDataSource()

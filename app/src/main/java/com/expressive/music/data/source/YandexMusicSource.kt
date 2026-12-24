@@ -19,7 +19,6 @@ import kotlinx.serialization.json.longOrNull
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
-import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Mac
@@ -86,12 +85,13 @@ object YandexSession {
  *
  *  - базовые заголовки: X-Yandex-Music-Client, Accept-Language, User-Agent;
  *  - OAuth-токен передаётся как `Authorization: OAuth <token>`;
- *  - обычный поток: /tracks/{id}/download-info -> XML -> MD5-подпись прямой ссылки;
- *  - lossless: /get-file-info с HMAC-SHA256-подписью и заголовком десктоп-клиента;
+ *  - получение файла: /get-file-info и /resources/v2/file-info с HMAC-SHA256-подписью
+ *    (ts + trackId + quality + codecs + transport) и заголовком десктоп-клиента;
+ *  - качества hq/nq/lossless, transport raw и encraw (AES-128-CTR);
  *  - OAuth Device Flow: oauth.yandex.ru/device/code + /token.
  *
- * Источник работает и без токена; токен нужен для аккаунта и расширенных
- * возможностей, но не обязателен для обычного прослушивания.
+ * Без токена новый API отдаёт только preview, поэтому полный поток требует
+ * авторизации. Старый /download-info больше не используется.
  */
 class YandexMusicSource : MusicSource {
 
@@ -295,31 +295,8 @@ class YandexMusicSource : MusicSource {
                 streamCache.remove(cacheKey)
             }
 
-            // 1) Настоящий lossless (FLAC) — только с токеном и подпиской.
-            if (quality == StreamQuality.LOSSLESS && !YandexSession.token.isNullOrBlank()) {
-                tryLossless(key)?.let { stream ->
-                    streamCache[cacheKey] = stream to now
-                    return@withContext stream
-                }
-            }
-
-            // 2) Обычный поток (mp3/aac).
-            val options = fetchDownloadInfo(key)
-            if (options.isEmpty()) return@withContext null
-            val chosen = options.sortedWith(
-                compareBy<YandexDownloadOption> { it.preview }
-                    .thenByDescending { it.codec.equals("mp3", ignoreCase = true) }
-                    .thenByDescending { it.bitrateKbps },
-            ).first()
-
-            val directUrl = buildDirectLink(chosen.downloadInfoUrl) ?: return@withContext null
-            val stream = YandexStream(
-                url = directUrl,
-                codec = chosen.codec,
-                bitrateKbps = chosen.bitrateKbps,
-                preview = false,
-                qualityTag = "HQ",
-            )
+            val info = resolveFileInfo(key, quality) ?: return@withContext null
+            val stream = info.toStream() ?: return@withContext null
             streamCache[cacheKey] = stream to now
             stream
         }
@@ -328,51 +305,53 @@ class YandexMusicSource : MusicSource {
         withContext(Dispatchers.IO) {
             val key = lazyUri.removePrefix(PREFIX).trim().substringBefore('#')
             if (key.isBlank()) return@withContext DownloadOptions.EMPTY
-            val options = fetchDownloadInfo(key)
-            val audio = options.map { option ->
-                val codec = option.codec.uppercase()
+
+            val infos = ArrayList<YandexFileInfo>()
+            if (!YandexSession.token.isNullOrBlank()) {
+                fetchFileInfoWithFallback(key, "lossless")?.let { infos.add(it) }
+            }
+            fetchFileInfoWithFallback(key, "hq")?.let { infos.add(it) }
+            if (infos.isEmpty()) {
+                fetchFileInfoWithFallback(key, "nq")?.let { infos.add(it) }
+            }
+
+            val audio = infos.map { info ->
+                val codec = info.codec.uppercase()
+                val qualityTag = when {
+                    info.preview -> null
+                    info.codec.contains("flac", ignoreCase = true) ||
+                        info.quality.equals("lossless", ignoreCase = true) -> "Lossless"
+                    info.quality.equals("hq", ignoreCase = true) -> "HQ"
+                    info.quality.equals("nq", ignoreCase = true) -> "NQ"
+                    else -> info.quality.uppercase().takeIf { it.isNotBlank() }
+                }
                 DownloadOption(
-                    id = "audio:yandex:${codec.lowercase()}:${option.bitrateKbps}:${option.preview}",
+                    id = "audio:yandex:${info.quality.lowercase()}:${info.codec.lowercase()}:" +
+                        "${info.bitrateKbps}:${info.preview}",
                     kind = DownloadKind.AUDIO,
                     label = buildString {
                         append(codec)
-                        if (option.bitrateKbps > 0) append(" · ${option.bitrateKbps} kbps")
-                        if (option.preview) append(" · 30 сек")
+                        if (info.bitrateKbps > 0) append(" · ${info.bitrateKbps} kbps")
+                        if (qualityTag != null) append(" · $qualityTag")
+                        if (info.preview) append(" · 30 сек")
                     },
-                    hint = if (option.preview) {
+                    hint = if (info.preview) {
                         "Превью без подписки Яндекс Плюс"
+                    } else if (info.codec.contains("flac", ignoreCase = true)) {
+                        "Без потерь · полная аудиодорожка Яндекс Музыки"
                     } else {
                         "Полная аудиодорожка Яндекс Музыки"
                     },
                     codec = codec,
-                    bitrateKbps = option.bitrateKbps.takeIf { it > 0 },
+                    bitrateKbps = info.bitrateKbps.takeIf { it > 0 },
                 )
-            }.distinctBy { "${it.codec}:${it.bitrateKbps}:${it.hint}" }
+            }.distinctBy { "${it.codec}:${it.bitrateKbps}:${it.preview}:${it.label}" }
                 .sortedWith(
                     compareBy<DownloadOption> { it.hint.contains("30 сек") }
+                        .thenByDescending { it.codec?.contains("flac", ignoreCase = true) == true }
                         .thenByDescending { it.bitrateKbps ?: 0 },
                 )
-
-            val lossless = if (!YandexSession.token.isNullOrBlank()) {
-                runCatching { tryLossless(key) }.getOrNull()
-            } else {
-                null
-            }
-            val withLossless = if (lossless != null) {
-                listOf(
-                    DownloadOption(
-                        id = "audio:yandex:flac:${lossless.bitrateKbps ?: 0}:false",
-                        kind = DownloadKind.AUDIO,
-                        label = "FLAC · Lossless",
-                        hint = "Без потерь · ${lossless.bitrateKbps ?: 0} kbps",
-                        codec = "FLAC",
-                        bitrateKbps = lossless.bitrateKbps,
-                    ),
-                ) + audio
-            } else {
-                audio
-            }
-            DownloadOptions(audio = withLossless)
+            DownloadOptions(audio = audio)
         }
 
     suspend fun resolveDownloadInternal(
@@ -380,31 +359,50 @@ class YandexMusicSource : MusicSource {
         codec: String?,
         bitrateKbps: Int?,
         forceRefresh: Boolean = false,
+        quality: StreamQuality? = null,
     ): String? = withContext(Dispatchers.IO) {
         val key = lazyUri.removePrefix(PREFIX).trim().substringBefore('#')
         if (key.isBlank()) return@withContext null
-        if (codec?.contains("flac", ignoreCase = true) == true) {
-            return@withContext tryLossless(key)?.url
+        if (forceRefresh) {
+            streamCache.keys.filter { it.startsWith("$key|") }.forEach { streamCache.remove(it) }
         }
-        val options = fetchDownloadInfo(key)
-        val chosen = options.sortedWith(
-            compareBy<YandexDownloadOption> { it.preview }
-                .thenByDescending { option ->
-                    codec == null || option.codec.equals(codec, ignoreCase = true)
-                }
-                .thenByDescending { option ->
-                    bitrateKbps == null || option.bitrateKbps == bitrateKbps
-                }
-                .thenByDescending { it.bitrateKbps },
-        ).firstOrNull()
-        chosen?.let { buildDirectLink(it.downloadInfoUrl) }
+
+        val preferred = quality ?: StreamQualityHolder.cached
+        val requestedQuality = if (
+            codec?.contains("flac", ignoreCase = true) == true ||
+            preferred == StreamQuality.LOSSLESS
+        ) {
+            "lossless"
+        } else {
+            "hq"
+        }
+        val attempts = buildList {
+            add(requestedQuality)
+            if (requestedQuality != "hq") add("hq")
+            add("nq")
+        }.distinct()
+
+        var fallback: YandexFileInfo? = null
+        var preview: YandexFileInfo? = null
+        for (attempt in attempts) {
+            val info = fetchFileInfoWithFallback(key, attempt) ?: continue
+            if (!info.preview) {
+                val matches = (codec == null || info.codec.equals(codec, ignoreCase = true)) &&
+                    (bitrateKbps == null || bitrateKbps <= 0 || info.bitrateKbps == bitrateKbps)
+                if (matches) return@withContext info.toStream()?.url
+                if (fallback == null) fallback = info
+            } else if (preview == null) {
+                preview = info
+            }
+        }
+        (fallback ?: preview)?.toStream()?.url
     }
 
     suspend fun inspectInternal(lazyUri: String): StreamProbe? = withContext(Dispatchers.IO) {
         val stream = resolveStream(lazyUri) ?: return@withContext null
         val note = buildString {
-            if (YandexSession.hasPlus == false) {
-                append("Полная версия без подписки")
+            if (stream.preview) {
+                append("Превью без подписки Яндекс Плюс")
             }
             if (stream.qualityTag.isNotBlank()) {
                 if (isNotEmpty()) append(" · ")
@@ -418,103 +416,137 @@ class YandexMusicSource : MusicSource {
             bitrateKbps = stream.bitrateKbps,
             note = note,
             resolvedUrl = stream.url,
-            preview = false,
+            preview = stream.preview,
         )
     }
 
-    private suspend fun tryLossless(key: String): YandexStream? {
-        val timestamp = System.currentTimeMillis() / 1000L
-        val quality = "lossless"
-        val codecs = FILE_INFO_CODECS
-        val transport = "raw"
-        // Порядок полей в сообщении важен: ts + trackId + quality + codecs + transport.
-        val message = "$timestamp$key$quality${codecs.joinToString("")}$transport"
-        val sign = hmacSha256Base64(DESKTOP_SIGN_KEY, message).trimEnd('=')
-
-        val url = "$BASE/get-file-info".toHttpUrlOrNull()
-            ?.newBuilder()
-            ?.addQueryParameter("ts", timestamp.toString())
-            ?.addQueryParameter("trackId", key)
-            ?.addQueryParameter("quality", quality)
-            ?.addQueryParameter("codecs", codecs.joinToString(","))
-            ?.addQueryParameter("transports", transport)
-            ?.addQueryParameter("sign", sign)
-            ?.build()
-            ?.toString()
-            ?: return null
-
-        // Подпись проверяется вместе с заголовком десктопного клиента.
-        val body = runCatching {
-            Http.bodyString(url, baseHeaders(desktop = true))
-        }.getOrNull() ?: return null
-
-        val downloadInfo = ((resultOf(body) as? JsonObject)?.get("downloadInfo") as? JsonObject)
-            ?: return null
-        // encraw нельзя отдать ExoPlayer без отдельного расшифровывающего DataSource.
-        if (!downloadInfo.str("transport").equals("raw", ignoreCase = true)) return null
-
-        val directUrl = downloadInfo.str("url")
-            ?: (downloadInfo["urls"] as? JsonArray)
-                ?.firstNotNullOfOrNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank) }
-            ?: return null
-
-        return YandexStream(
-            url = directUrl,
-            codec = downloadInfo.str("codec"),
-            bitrateKbps = downloadInfo.intVal("bitrate")?.takeIf { it > 0 },
-            preview = false,
-            qualityTag = "Lossless",
-        )
-    }
-
-    private suspend fun fetchDownloadInfo(key: String): List<YandexDownloadOption> {
-        // Если OAuth-токен просрочен/невалиден, Яндекс отвечает 401.
-        // Для обычного потока пробуем и анонимный запрос, чтобы плеер не
-        // перелистывал треки из-за состояния аккаунта.
-        val headerVariants = buildList {
-            if (!YandexSession.token.isNullOrBlank()) add(baseHeaders())
-            add(baseHeaders(token = null))
+    private suspend fun resolveFileInfo(key: String, preferred: StreamQuality): YandexFileInfo? {
+        val order = buildList {
+            if (preferred == StreamQuality.LOSSLESS && !YandexSession.token.isNullOrBlank()) {
+                add("lossless")
+            }
+            add("hq")
+            add("nq")
         }.distinct()
 
-        var body: String? = null
-        for (headers in headerVariants) {
-            body = runCatching {
-                Http.bodyString("$BASE/tracks/$key/download-info", headers)
-            }.getOrNull()
-            if (!body.isNullOrBlank()) break
+        var preview: YandexFileInfo? = null
+        for (quality in order) {
+            val info = fetchFileInfoWithFallback(key, quality) ?: continue
+            if (!info.preview) return info
+            if (preview == null) preview = info
+            // Если lossless вернул превью (например, без Плюса), пробуем hq.
+            // Для hq/nq превью уже означает отсутствие полного доступа.
+            if (quality != "lossless") break
         }
-        if (body.isNullOrBlank()) return emptyList()
-
-        val items = resultOf(body) as? JsonArray ?: return emptyList()
-        return items.filterIsInstance<JsonObject>().mapNotNull { item ->
-            val infoUrl = item.str("downloadInfoUrl") ?: return@mapNotNull null
-            YandexDownloadOption(
-                codec = item.str("codec") ?: "mp3",
-                bitrateKbps = item.intVal("bitrateInKbps") ?: 0,
-                preview = item.bool("preview") ?: false,
-                downloadInfoUrl = infoUrl,
-            )
-        }
+        return preview
     }
 
+    private suspend fun fetchFileInfoWithFallback(key: String, quality: String): YandexFileInfo? =
+        fetchFileInfo(key, quality, "raw") ?: fetchFileInfo(key, quality, "encraw")
+
     /**
-     * Прямая ссылка строится из XML по алгоритму библиотеки:
-     * md5(SIGN_SALT + path без первого символа + s),
-     * затем https://{host}/get-mp3/{sign}/{ts}{path}.
+     * Запрос файла по актуальному API MarshalX/yandex-music-api:
+     * HMAC-SHA256 от ts + trackId + quality + codecs + transport,
+     * заголовок десктопного клиента и один из двух маршрутов file-info.
      */
-    private suspend fun buildDirectLink(downloadInfoUrl: String): String? {
-        val xml = runCatching {
-            Http.bodyString(downloadInfoUrl, mapOf("User-Agent" to USER_AGENT))
-        }.getOrNull() ?: return null
+    private suspend fun fetchFileInfo(
+        key: String,
+        quality: String,
+        transport: String,
+    ): YandexFileInfo? {
+        val codecs = FILE_INFO_CODECS
+        val timestamp = System.currentTimeMillis() / 1000L
+        val message = "$timestamp$key$quality${codecs.joinToString("")}$transport"
+        val sign = hmacSha256Base64(DESKTOP_SIGN_KEY, message).trimEnd('=')
+        val headerVariants = buildList {
+            add(baseHeaders(desktop = true))
+            if (!YandexSession.token.isNullOrBlank()) {
+                add(baseHeaders(token = null, desktop = true))
+            }
+        }.distinct()
 
-        val host = xmlTag(xml, "host") ?: return null
-        val path = xmlTag(xml, "path") ?: return null
-        val ts = xmlTag(xml, "ts") ?: return null
-        val s = xmlTag(xml, "s") ?: return null
-        if (path.length < 2) return null
+        for (headers in headerVariants) {
+            for (path in FILE_INFO_PATHS) {
+                val url = "$BASE/$path".toHttpUrlOrNull()
+                    ?.newBuilder()
+                    ?.addQueryParameter("ts", timestamp.toString())
+                    ?.addQueryParameter("trackId", key)
+                    ?.addQueryParameter("quality", quality)
+                    ?.addQueryParameter("codecs", codecs.joinToString(","))
+                    ?.addQueryParameter("transports", transport)
+                    ?.addQueryParameter("sign", sign)
+                    ?.build()
+                    ?.toString()
+                    ?: continue
+                val body = runCatching { Http.bodyString(url, headers) }.getOrNull() ?: continue
+                parseFileInfo(body, quality, transport)?.let { return it }
+            }
+        }
+        return null
+    }
 
-        val sign = md5(SIGN_SALT + path.substring(1) + s)
-        return "https://$host/get-mp3/$sign/$ts$path"
+    private fun parseFileInfo(
+        body: String,
+        requestedQuality: String,
+        requestedTransport: String,
+    ): YandexFileInfo? {
+        val result = resultOf(body) as? JsonObject ?: return null
+        // /get-file-info -> { result: { downloadInfo: {...} } }
+        // /resources/v2/file-info -> { result: {...} }
+        val info = (result["downloadInfo"] as? JsonObject) ?: result
+
+        val urls = buildList {
+            info.str("url")?.takeIf { it.isNotBlank() }?.let(::add)
+            (info["urls"] as? JsonArray)?.forEach { item ->
+                (item as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }?.let(::add)
+            }
+        }.distinct()
+        if (urls.isEmpty()) return null
+
+        val infoQuality = info.str("quality")?.takeIf { it.isNotBlank() } ?: requestedQuality
+        val codec = info.str("codec")?.takeIf { it.isNotBlank() } ?: "mp3"
+        val bitrate = info.intVal("bitrate")
+            ?: info.intVal("bitrateInKbps")
+            ?: 0
+        val transport = info.str("transport")?.takeIf { it.isNotBlank() } ?: requestedTransport
+        val preview = infoQuality.equals("preview", ignoreCase = true) || info.bool("preview") == true
+        val key = info.str("key")?.takeIf { it.isNotBlank() }
+        if (transport.equals("encraw", ignoreCase = true) && key == null) return null
+
+        return YandexFileInfo(
+            quality = infoQuality,
+            codec = codec,
+            bitrateKbps = bitrate,
+            transport = transport,
+            urls = urls,
+            key = key,
+            preview = preview,
+        )
+    }
+
+    private fun YandexFileInfo.toStream(): YandexStream? {
+        val direct = urls.firstOrNull() ?: return null
+        val encrypted = transport.equals("encraw", ignoreCase = true) && !key.isNullOrBlank()
+        val url = if (encrypted) {
+            "${direct.substringBefore('#')}$ENCRYPTED_FRAGMENT$key"
+        } else {
+            direct
+        }
+        val tag = when {
+            preview -> "Превью"
+            quality.equals("lossless", ignoreCase = true) ||
+                codec.contains("flac", ignoreCase = true) -> "Lossless"
+            quality.equals("hq", ignoreCase = true) -> "HQ"
+            quality.equals("nq", ignoreCase = true) -> "NQ"
+            else -> quality.uppercase()
+        }
+        return YandexStream(
+            url = url,
+            codec = codec,
+            bitrateKbps = bitrateKbps.takeIf { it > 0 },
+            preview = preview,
+            qualityTag = tag,
+        )
     }
 
     // ---------------------------------------------------------------- account
@@ -1028,14 +1060,6 @@ class YandexMusicSource : MusicSource {
     private fun resultOf(body: String): JsonElement? =
         (runCatching { Http.json.parseToJsonElement(body) }.getOrNull() as? JsonObject)?.get("result")
 
-    private fun xmlTag(xml: String, tag: String): String? =
-        Regex("<$tag>([^<]*)</$tag>").find(xml)?.groupValues?.getOrNull(1)?.trim()
-
-    private fun md5(value: String): String =
-        MessageDigest.getInstance("MD5")
-            .digest(value.toByteArray(Charsets.UTF_8))
-            .joinToString("") { byte -> (byte.toInt() and 0xFF).toString(16).padStart(2, '0') }
-
     private fun hmacSha256Base64(key: String, message: String): String {
         val mac = Mac.getInstance("HmacSHA256")
         mac.init(SecretKeySpec(key.toByteArray(Charsets.UTF_8), "HmacSHA256"))
@@ -1077,14 +1101,18 @@ class YandexMusicSource : MusicSource {
             codec = option.codec,
             bitrateKbps = option.bitrateKbps,
             forceRefresh = forceRefresh,
+            quality = quality,
         )
     }
 
-    private data class YandexDownloadOption(
+    private data class YandexFileInfo(
+        val quality: String,
         val codec: String,
         val bitrateKbps: Int,
+        val transport: String,
+        val urls: List<String>,
+        val key: String?,
         val preview: Boolean,
-        val downloadInfoUrl: String,
     )
 
     private data class YandexStream(
@@ -1099,6 +1127,7 @@ class YandexMusicSource : MusicSource {
         const val PREFIX = "yandex://"
         const val SOURCE_ID = "yandex"
         const val SOURCE_TITLE = "Яндекс Музыка"
+        const val ENCRYPTED_FRAGMENT = "#yandex_key="
 
         /** Общий экземпляр для вызовов из NewPipeBridge/Settings без доступа к AppContainer. */
         private val shared: YandexMusicSource by lazy { YandexMusicSource() }
@@ -1169,12 +1198,15 @@ class YandexMusicSource : MusicSource {
         private const val OAUTH_CLIENT_ID = "23cabbbdc6cd418abb4b39c32c41195d"
         private const val OAUTH_CLIENT_SECRET = "53bc75238f0c4d08a118e51fe9203300"
 
-        // Ключ подписи из Android-приложения и десктопного клиента.
+        // Ключ подписи десктопного клиента из yandex-music-api.
         private const val DESKTOP_SIGN_KEY = "kzqU4XhfCaY6B6JTHODeq5"
-        private const val SIGN_SALT = "XGRlBW9FXlekgbPrRHuSiA"
 
         private val FILE_INFO_CODECS = listOf(
             "flac", "flac-mp4", "aac-mp4", "he-aac-mp4", "aac", "he-aac", "mp3",
+        )
+        private val FILE_INFO_PATHS = listOf(
+            "get-file-info",
+            "resources/v2/file-info",
         )
 
         private const val CACHE_TTL_MS = 20 * 60 * 1000L
