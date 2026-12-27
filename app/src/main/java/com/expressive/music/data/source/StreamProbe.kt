@@ -34,6 +34,8 @@ data class StreamProbe(
     val note: String? = null,
     val resolvedUrl: String? = null,
     val preview: Boolean = false,
+    val qualityTag: String? = null,
+    val hifiAvailable: Boolean = false,
 )
 
 /** Определяет источник и фактическое качество потока для любого Track. */
@@ -56,10 +58,14 @@ object StreamInspector {
             return@withContext mergeWithActive(local, matchingActive)
         }
 
-        if (NewPipeBridge.isLazyUri(uri)) {
+        val lazyUri = track.sourcePlaybackUri?.takeIf(NewPipeBridge::isLazyUri)
+            ?: uri.takeIf(NewPipeBridge::isLazyUri)
+            ?: yandexLazyUri(track, uri)
+
+        if (lazyUri != null) {
             var errorNote: String? = null
             val base = try {
-                NewPipeBridge.inspect(uri)
+                NewPipeBridge.inspect(lazyUri)
             } catch (e: Throwable) {
                 errorNote = e.message
                 null
@@ -89,7 +95,8 @@ object StreamInspector {
             val needsMoreDetails = merged.codec.isNullOrBlank() ||
                 (merged.bitrateKbps == null && merged.sampleRateHz == null)
             val resolvedUrl = merged.resolvedUrl
-            if (needsMoreDetails && !resolvedUrl.isNullOrBlank() && Http.isHttpUrl(resolvedUrl) &&
+            val isYandex = lazyUri.startsWith(YandexMusicSource.PREFIX)
+            if (needsMoreDetails && !isYandex && !resolvedUrl.isNullOrBlank() && Http.isHttpUrl(resolvedUrl) &&
                 !resolvedUrl.contains("#deezer=") &&
                 !resolvedUrl.contains(YandexMusicSource.ENCRYPTED_FRAGMENT)
             ) {
@@ -115,6 +122,19 @@ object StreamInspector {
             return@withContext merged
         }
 
+        if (uri.contains(YandexMusicSource.ENCRYPTED_FRAGMENT)) {
+            // Зашифрованный поток нельзя исследовать HTTP-пробой: это шифротекст.
+            return@withContext matchingActive?.let {
+                StreamProbe(
+                    provider = track.sourceName.ifBlank { "Прямой поток" },
+                    codec = it.codec,
+                    bitrateKbps = it.bitrateKbps,
+                    sampleRateHz = it.sampleRateHz,
+                    bitDepth = it.bitDepth,
+                )
+            }
+        }
+
         if (Http.isHttpUrl(uri)) {
             return@withContext probeHttp(uri, track, matchingActive)
         }
@@ -128,6 +148,18 @@ object StreamInspector {
                 bitDepth = it.bitDepth,
             )
         }
+    }
+
+
+    private fun yandexLazyUri(track: Track, uri: String): String? {
+        val isYandex = track.sourceId == YandexMusicSource.SOURCE_ID ||
+            uri.contains(YandexMusicSource.ENCRYPTED_FRAGMENT) ||
+            uri.contains("strm.yandex", ignoreCase = true)
+        if (!isYandex) return null
+        val key = track.id.removePrefix("yandex:").takeIf {
+            track.id.startsWith("yandex:") && it.isNotBlank()
+        }
+        return key?.let { YandexMusicSource.PREFIX + it }
     }
 
     private fun mergeWithActive(probe: StreamProbe, active: AudioFormatSnapshot?): StreamProbe {

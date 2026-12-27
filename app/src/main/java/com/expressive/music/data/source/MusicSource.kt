@@ -99,10 +99,13 @@ class SourceRegistry(
      * `when (sourceId)` в общем коде: каждый источник сам знает свои потоки.
      */
     suspend fun downloadOptions(track: Track): DownloadOptions {
-        if (track.isLocal || track.playbackUri.isBlank()) return DownloadOptions.EMPTY
+        if (track.isLocal) return DownloadOptions.EMPTY
+        val uri = track.sourcePlaybackUri?.takeIf(NewPipeBridge::isLazyUri)
+            ?: track.playbackUri
+        if (uri.isBlank()) return DownloadOptions.EMPTY
         val source = byId(track.sourceId) ?: return DownloadOptions.EMPTY
         return runCatching {
-            source.downloadOptions(track.playbackUri, includeVideo = track.isVideo)
+            source.downloadOptions(uri, includeVideo = track.isVideo)
         }.getOrNull()?.takeUnless { it.isEmpty } ?: DownloadOptions.EMPTY
     }
 
@@ -116,12 +119,14 @@ class SourceRegistry(
         forceRefresh: Boolean = false,
         quality: StreamQuality? = null,
     ): String? {
-        if (!NewPipeBridge.isLazyUri(track.playbackUri)) return track.playbackUri
+        val lazyUri = track.sourcePlaybackUri?.takeIf(NewPipeBridge::isLazyUri)
+            ?: track.playbackUri
+        if (!NewPipeBridge.isLazyUri(lazyUri)) return track.playbackUri
         val source = byId(track.sourceId)
         if (source != null) {
             val resolved = runCatching {
                 source.resolveDownload(
-                    playbackUri = track.playbackUri,
+                    playbackUri = lazyUri,
                     option = option,
                     forceRefresh = forceRefresh,
                     quality = quality,
@@ -131,7 +136,7 @@ class SourceRegistry(
             if (option?.isVideo == true) return null
         }
         return NewPipeBridge.resolvePlayableUrl(
-            lazyUri = track.playbackUri,
+            lazyUri = lazyUri,
             forceRefresh = forceRefresh,
             quality = quality,
         )

@@ -415,7 +415,10 @@ object NewPipeBridge {
         val resolved = runCatching {
             resolvePlayableUrl(track.playbackUri, quality = quality)
         }.getOrNull() ?: return track
-        return track.copy(playbackUri = resolved)
+        return track.copy(
+            playbackUri = resolved,
+            sourcePlaybackUri = track.sourcePlaybackUri ?: track.playbackUri,
+        )
     }
 
     private fun youtubeIdFromLazy(lazyUri: String): String? {

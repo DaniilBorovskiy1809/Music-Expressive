@@ -1,12 +1,16 @@
 package com.expressive.music.ui.settings
 
 import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.expressive.music.BuildConfig
 import com.expressive.music.MusicApp
-import android.content.Intent
-import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import com.expressive.music.data.db.DownloadEntity
 import com.expressive.music.data.repo.AccentPalette
@@ -103,6 +107,7 @@ data class SettingsUiState(
     val deezerArl: String = "",
     val localFolders: List<LocalFolderInfo> = emptyList(),
     val localFoldersOnly: Boolean = false,
+    val batteryOptimizationIgnored: Boolean = false,
 )
 
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
@@ -318,7 +323,48 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 _state.value = _state.value.copy(lastBackupAt = at)
             }
         }
+        refreshBatteryOptimization()
         refreshCacheSize()
+    }
+
+    fun refreshBatteryOptimization() {
+        val app = getApplication<Application>()
+        val powerManager = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val ignored = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && powerManager != null) {
+            powerManager.isIgnoringBatteryOptimizations(app.packageName)
+        } else {
+            true
+        }
+        _state.value = _state.value.copy(batteryOptimizationIgnored = ignored)
+    }
+
+    /**
+     * Открывает системный запрос на отключение оптимизации батареи для приложения,
+     * чтобы Android и OEM-прошивки не убивали фоновый сервис воспроизведения.
+     */
+    fun requestIgnoreBatteryOptimization() {
+        val app = getApplication<Application>()
+        val packageUri = Uri.parse("package:${app.packageName}")
+        val requests = listOf(
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                data = packageUri
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+        )
+        val launched = requests.any { intent ->
+            runCatching { app.startActivity(intent) }.isSuccess
+        }
+        if (!launched) {
+            _state.value = _state.value.copy(
+                statusMessage = "Не удалось открыть настройки батареи — отключите оптимизацию вручную",
+            )
+        }
     }
 
     fun setStreamQuality(quality: StreamQuality) {

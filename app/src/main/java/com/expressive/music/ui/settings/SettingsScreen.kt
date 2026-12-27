@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.BatteryFull
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
@@ -72,6 +73,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -87,6 +89,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.expressive.music.data.db.DownloadEntity
@@ -122,6 +127,16 @@ fun SettingsScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshBatteryOptimization()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var activeTab by remember { mutableStateOf(SettingsTab.SETTINGS) }
     var confirmResetStats by remember { mutableStateOf(false) }
     var showYandexTokenDialog by remember { mutableStateOf(false) }
@@ -417,7 +432,7 @@ fun SettingsScreen(
             }
 
             // Section 1: Playback & Network
-            if (matchesSection("воспроизведение", "сеть", "офлайн", "локальные", "файлы", "папк")) {
+            if (matchesSection("воспроизведение", "сеть", "офлайн", "локальные", "файлы", "папк", "фон", "батаре", "автозапуск", "уведомл")) {
             item {
                 SectionTitle("Воспроизведение и сеть")
                 Spacer(modifier = Modifier.height(8.dp))
@@ -487,6 +502,18 @@ fun SettingsScreen(
                             }
                         }
                     }
+                    DividerThin(modifier = Modifier.padding(horizontal = 16.dp))
+                    ActionSettingRow(
+                        icon = Icons.Default.BatteryFull,
+                        title = "Фоновая работа плеера",
+                        subtitle = if (state.batteryOptimizationIgnored) {
+                            "Оптимизация батареи отключена — плеер реже останавливается в фоне"
+                        } else {
+                            "Android может останавливать воспроизведение — отключите оптимизацию батареи"
+                        },
+                        badgeText = if (state.batteryOptimizationIgnored) "Разрешено" else "Ограничено",
+                        onClick = viewModel::requestIgnoreBatteryOptimization,
+                    )
                 }
             }
             }

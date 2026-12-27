@@ -404,9 +404,9 @@ fun TrackInfoContent(
     track: Track,
     modifier: Modifier = Modifier,
 ) {
-    var probe by remember(track.playbackUri) { mutableStateOf<StreamProbe?>(null) }
-    var loading by remember(track.playbackUri) { mutableStateOf(true) }
-    var failed by remember(track.playbackUri) { mutableStateOf(false) }
+    var probe by remember(track.id, track.playbackUri) { mutableStateOf<StreamProbe?>(null) }
+    var loading by remember(track.id, track.playbackUri) { mutableStateOf(true) }
+    var failed by remember(track.id, track.playbackUri) { mutableStateOf(false) }
     val container = LocalApp.current
     val context = LocalContext.current
     val downloadRow by remember(container, track.id) {
@@ -417,7 +417,7 @@ fun TrackInfoContent(
     }.collectAsStateWithLifecycle(initialValue = com.expressive.music.playback.PlayerUiState())
     val activeFormat = playerState.audioFormat?.takeIf { it.trackId == track.id }
 
-    LaunchedEffect(track.playbackUri, activeFormat) {
+    LaunchedEffect(track.id, track.playbackUri, activeFormat) {
         if (probe == null) {
             loading = true
         }
@@ -456,9 +456,14 @@ fun TrackInfoContent(
             InfoRow("Провайдер потока", probe?.provider ?: track.sourceName)
             InfoRow("Качество", probe?.qualityLine() ?: if (failed) "недоступно" else "неизвестно")
             probe?.note?.let { InfoRow("Примечание", it) }
-            if (track.isPreview) {
+            if (probe?.preview == true || track.isPreview) {
+                val previewNote = when (track.sourceId) {
+                    "yandex" -> "Полная версия доступна после входа в Яндекс Музыку с активным Яндекс Плюсом."
+                    "soundcloud" -> "Полная версия доступна только с подпиской SoundCloud Go+."
+                    else -> "Доступна только предварительная версия трека."
+                }
                 Text(
-                    text = "Полная версия доступна только с подпиской SoundCloud Go+.",
+                    text = previewNote,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(top = 6.dp),
@@ -547,12 +552,20 @@ private fun downloadLocation(row: DownloadEntity?): String {
 
 private fun StreamProbe.qualityLine(): String {
     val parts = buildList {
-        codec?.takeIf { it.isNotBlank() }?.let { add(it) }
+        val tag = qualityTag?.takeIf { it.isNotBlank() }
+        val codecName = codec?.takeIf { it.isNotBlank() }
+        if (tag != null && !tag.equals(codecName, ignoreCase = true)) add(tag)
+        codecName?.let { add(it) }
         bitrateKbps?.takeIf { it > 0 }?.let { add("$it kbps") }
         sampleRateHz?.takeIf { it > 0 }?.let {
             add(String.format(Locale.US, "%.1f kHz", it / 1000f))
         }
         bitDepth?.takeIf { it > 0 }?.let { add("$it bit") }
+        if (preview) add("30 сек")
+        if (hifiAvailable) {
+            if (tag.equals("Lossless", ignoreCase = true)) add("HiFi")
+            else add("HiFi доступен")
+        }
     }
     return parts.joinToString(" · ").ifBlank { "не удалось определить" }
 }

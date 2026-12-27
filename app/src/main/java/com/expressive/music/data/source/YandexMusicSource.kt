@@ -332,6 +332,10 @@ class YandexMusicSource : MusicSource {
                     label = buildString {
                         append(codec)
                         if (info.bitrateKbps > 0) append(" · ${info.bitrateKbps} kbps")
+                        info.sampleRateHz?.takeIf { it > 0 }?.let {
+                            append(String.format(java.util.Locale.US, " · %.1f kHz", it / 1000f))
+                        }
+                        info.bitDepth?.takeIf { it > 0 }?.let { append(" · $it bit") }
                         if (qualityTag != null) append(" · $qualityTag")
                         if (info.preview) append(" · 30 сек")
                     },
@@ -399,25 +403,43 @@ class YandexMusicSource : MusicSource {
     }
 
     suspend fun inspectInternal(lazyUri: String): StreamProbe? = withContext(Dispatchers.IO) {
+        val key = lazyUri.removePrefix(PREFIX).trim().substringBefore('#')
+        if (!lazyUri.startsWith(PREFIX) || key.isBlank()) return@withContext null
         val stream = resolveStream(lazyUri) ?: return@withContext null
-        val note = buildString {
-            if (stream.preview) {
-                append("Превью без подписки Яндекс Плюс")
-            }
-            if (stream.qualityTag.isNotBlank()) {
-                if (isNotEmpty()) append(" · ")
-                append(stream.qualityTag)
-            }
-        }.ifBlank { null }
-
+        var hifiAvailable = stream.isHiFi
+        if (!hifiAvailable && !stream.preview && !YandexSession.token.isNullOrBlank()) {
+            hifiAvailable = hasLossless(key)
+        }
+        val notes = buildList {
+            if (stream.preview) add("Превью без подписки Яндекс Плюс")
+            if (hifiAvailable && !stream.isHiFi) add("Доступно качество Lossless (HiFi)")
+        }
         StreamProbe(
             provider = SOURCE_TITLE,
             codec = stream.codec,
             bitrateKbps = stream.bitrateKbps,
-            note = note,
+            sampleRateHz = stream.sampleRateHz,
+            bitDepth = stream.bitDepth,
+            note = notes.joinToString(" · ").ifBlank { null },
             resolvedUrl = stream.url,
             preview = stream.preview,
+            qualityTag = stream.qualityTag,
+            hifiAvailable = hifiAvailable,
         )
+    }
+
+    private suspend fun hasLossless(key: String): Boolean {
+        val now = System.currentTimeMillis()
+        hifiCache[key]?.let { (available, savedAt) ->
+            if (now - savedAt < CACHE_TTL_MS) return available
+        }
+        val info = runCatching { fetchFileInfoWithFallback(key, "lossless") }.getOrNull()
+        val available = info != null && !info.preview && (
+            info.codec.contains("flac", ignoreCase = true) ||
+                info.quality.equals("lossless", ignoreCase = true)
+            )
+        hifiCache[key] = available to now
+        return available
     }
 
     private suspend fun resolveFileInfo(key: String, preferred: StreamQuality): YandexFileInfo? {
@@ -432,6 +454,13 @@ class YandexMusicSource : MusicSource {
         var preview: YandexFileInfo? = null
         for (quality in order) {
             val info = fetchFileInfoWithFallback(key, quality) ?: continue
+            if (quality == "lossless") {
+                val available = !info.preview && (
+                    info.codec.contains("flac", ignoreCase = true) ||
+                        info.quality.equals("lossless", ignoreCase = true)
+                    )
+                hifiCache[key] = available to System.currentTimeMillis()
+            }
             if (!info.preview) return info
             if (preview == null) preview = info
             // Если lossless вернул превью (например, без Плюса), пробуем hq.
@@ -490,7 +519,12 @@ class YandexMusicSource : MusicSource {
         requestedQuality: String,
         requestedTransport: String,
     ): YandexFileInfo? {
-        val result = resultOf(body) as? JsonObject ?: return null
+        val rawResult = resultOf(body) ?: return null
+        val result = when (rawResult) {
+            is JsonObject -> rawResult
+            is JsonArray -> rawResult.filterIsInstance<JsonObject>().firstOrNull()
+            else -> null
+        } ?: return null
         // /get-file-info -> { result: { downloadInfo: {...} } }
         // /resources/v2/file-info -> { result: {...} }
         val info = (result["downloadInfo"] as? JsonObject) ?: result
@@ -512,6 +546,16 @@ class YandexMusicSource : MusicSource {
         val preview = infoQuality.equals("preview", ignoreCase = true) || info.bool("preview") == true
         val key = info.str("key")?.takeIf { it.isNotBlank() }
         if (transport.equals("encraw", ignoreCase = true) && key == null) return null
+        val sampleRate = info.intVal("sampleRate")
+            ?: info.intVal("sampleRateHz")
+            ?: info.intVal("sample_rate")
+            ?: info.str("sampleRate")?.toIntOrNull()
+            ?: info.str("sample_rate")?.toIntOrNull()
+        val bitDepth = info.intVal("bitsPerSample")
+            ?: info.intVal("bitDepth")
+            ?: info.intVal("bit_depth")
+            ?: info.str("bitsPerSample")?.toIntOrNull()
+            ?: info.str("bitDepth")?.toIntOrNull()
 
         return YandexFileInfo(
             quality = infoQuality,
@@ -521,6 +565,8 @@ class YandexMusicSource : MusicSource {
             urls = urls,
             key = key,
             preview = preview,
+            sampleRateHz = sampleRate,
+            bitDepth = bitDepth,
         )
     }
 
@@ -546,6 +592,9 @@ class YandexMusicSource : MusicSource {
             bitrateKbps = bitrateKbps.takeIf { it > 0 },
             preview = preview,
             qualityTag = tag,
+            quality = quality,
+            sampleRateHz = sampleRateHz,
+            bitDepth = bitDepth,
         )
     }
 
@@ -1113,6 +1162,8 @@ class YandexMusicSource : MusicSource {
         val urls: List<String>,
         val key: String?,
         val preview: Boolean,
+        val sampleRateHz: Int? = null,
+        val bitDepth: Int? = null,
     )
 
     private data class YandexStream(
@@ -1121,7 +1172,16 @@ class YandexMusicSource : MusicSource {
         val bitrateKbps: Int?,
         val preview: Boolean,
         val qualityTag: String,
-    )
+        val quality: String = "",
+        val sampleRateHz: Int? = null,
+        val bitDepth: Int? = null,
+    ) {
+        val isHiFi: Boolean
+            get() = !preview && (
+                quality.equals("lossless", ignoreCase = true) ||
+                    codec?.contains("flac", ignoreCase = true) == true
+                )
+    }
 
     companion object {
         const val PREFIX = "yandex://"
@@ -1212,6 +1272,7 @@ class YandexMusicSource : MusicSource {
         private const val CACHE_TTL_MS = 20 * 60 * 1000L
 
         private val streamCache = ConcurrentHashMap<String, Pair<YandexStream, Long>>()
+        private val hifiCache = ConcurrentHashMap<String, Pair<Boolean, Long>>()
 
         private val trackUrlRegex = Regex(
             """music\.yandex\.[a-z.]+/album/(\d+)/track/(\d+)""",
@@ -1224,6 +1285,7 @@ class YandexMusicSource : MusicSource {
 
         fun invalidateStreams() {
             streamCache.clear()
+            hifiCache.clear()
         }
     }
 }

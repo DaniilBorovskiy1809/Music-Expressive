@@ -28,6 +28,8 @@ data class Track(
     val artistId: String? = null,
     /** Полная версия недоступна без подписки источника (например, SoundCloud Go+). */
     val isPreview: Boolean = false,
+    /** Исходная lazy-ссылка источника до подстановки прямого потока. */
+    val sourcePlaybackUri: String? = null,
 ) {
     val displayArtist: String
         get() = artist.ifBlank { "Неизвестный исполнитель" }

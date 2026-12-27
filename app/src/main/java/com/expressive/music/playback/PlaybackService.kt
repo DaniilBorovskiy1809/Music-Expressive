@@ -1,9 +1,11 @@
 package com.expressive.music.playback
 
 import android.content.Intent
+import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -30,6 +32,7 @@ class PlaybackService : MediaSessionService() {
     private var errorRetryJob: Job? = null
     private var errorRetries = 0
 
+    @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
 
@@ -100,6 +103,7 @@ class PlaybackService : MediaSessionService() {
 
         player = exoPlayer
         mediaSession = MediaSession.Builder(this, exoPlayer)
+            .setBitmapLoader(ArtworkBitmapLoader(this))
             .setSessionActivity(
                 android.app.PendingIntent.getActivity(
                     this,
