@@ -145,7 +145,7 @@ fun YandexPlaylistScreen(
                         Text("Слушать всё")
                     }
                 }
-                itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
+                itemsIndexed(tracks, key = { index, track -> "track-$index-${track.id}" }) { index, track ->
                     TrackRow(
                         track = track,
                         onClick = { container.player.playAll(tracks, index) },

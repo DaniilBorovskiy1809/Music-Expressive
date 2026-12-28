@@ -76,6 +76,7 @@ import com.expressive.music.data.source.DownloadOption
 import com.expressive.music.data.source.StreamInspector
 import com.expressive.music.data.source.StreamProbe
 import com.expressive.music.data.source.StreamQuality
+import com.expressive.music.data.source.YandexMusicSource
 import com.expressive.music.ui.LocalAlbumNavigation
 import com.expressive.music.ui.LocalApp
 import com.expressive.music.ui.theme.ExpressiveCorners
@@ -218,7 +219,10 @@ fun TrackActionsMenu(
                     onClick = { expanded = false; onAddToPlaylist() },
                 )
             }
-            if (container?.yandexPlaylists?.isConnected == true) {
+            if (
+                track.sourceId == YandexMusicSource.SOURCE_ID &&
+                container?.yandexPlaylists?.isConnected == true
+            ) {
                 DropdownMenuItem(
                     text = { Text("Добавить в плейлист Яндекса") },
                     leadingIcon = { Icon(Icons.Default.PlaylistAdd, contentDescription = null) },

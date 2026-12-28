@@ -130,7 +130,7 @@ fun AlbumScreen(
                     },
                 )
             }
-            itemsIndexed(state.tracks, key = { _, track -> track.id }) { index, track ->
+            itemsIndexed(state.tracks, key = { index, track -> "track-$index-${track.id}" }) { index, track ->
                 TrackRow(
                     track = track,
                     onClick = { viewModel.play(index) },
